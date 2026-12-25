@@ -55,7 +55,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0-beta.1"
         buildConfigField("String", "TUIVOZ_API_BASE_URL", "\"${apiOrigin}\"")
         manifestPlaceholders["apiHost"] = apiHost
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

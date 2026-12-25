@@ -3,7 +3,7 @@
 import json
 import os
 
-from release_apk import require, sha
+from release_apk import is_beta, require, sha
 from release_github import api, artifact, check_refs, download, gh, successful_run
 
 
@@ -15,7 +15,8 @@ def require_approval(repo, run):
 
 
 def verify_assets(release, tag, release_id, expected, published=False):
-    require(release["id"] == release_id and release["tag_name"] == tag and release["prerelease"] is False
+    beta = is_beta(tag)
+    require(release["id"] == release_id and release["tag_name"] == tag and release["prerelease"] is beta
             and release["draft"] is not published, "Unexpected release identity or state")
     if published:
         require(release["immutable"] is True, "Published release is not immutable; investigate immediately")
@@ -36,7 +37,7 @@ def new_draft(repo, config, commit, folder, expected):
         page += 1
     draft = api(path, method="POST", data={
         "tag_name": tag, "target_commitish": commit, "name": f"TuiVoz for Android {tag}",
-        "draft": True, "prerelease": False, "body": (folder / "release-notes.md").read_text(),
+        "draft": True, "prerelease": is_beta(tag), "body": (folder / "release-notes.md").read_text(),
     })
     release_id = int(draft["id"])
     verify_assets(draft, tag, release_id, {})
@@ -75,11 +76,17 @@ def approved_release(repo, config, candidate, folder, names, command):
     if command == "stage":
         return new_draft(repo, config, commit, dest, expected)
     require(command == "publish", "Unknown release operation")
-    release_id = int(env["RELEASE_ID"])
-    path = f"repos/{repo}/releases/{release_id}"
     check_refs(repo, tag, commit)
+    publish_draft(repo, tag, int(env["RELEASE_ID"]), expected)
+
+
+def publish_draft(repo, tag, release_id, expected):
+    path = f"repos/{repo}/releases/{release_id}"
     verify_assets(api(path), tag, release_id, expected)
-    published = api(path, method="PATCH", data={"draft": False})
+    update = {"draft": False, "prerelease": is_beta(tag)}
+    if update["prerelease"]:
+        update["make_latest"] = "false"
+    published = api(path, method="PATCH", data=update)
     verify_assets(published, tag, release_id, expected, published=True)
     verify_assets(api(path), tag, release_id, expected, published=True)
     print(f"Verified immutable release https://github.com/{repo}/releases/tag/{tag}")
