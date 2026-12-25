@@ -1,6 +1,6 @@
 # Maintainer releases
 
-**Release automation is disabled until the [release policy](../release/policy.json) is completed.** No official certificate or first release tag has been approved. Resolve the [artwork permissions](../THIRD_PARTY_NOTICES.md#theme-artwork-and-forum-content) before public distribution.
+**Release automation is disabled until the [release policy](../release/policy.json) contains the trusted public certificate fingerprint.** The first planned prerelease is `v1.0.0-beta.1`. Resolve the [artwork permissions](../THIRD_PARTY_NOTICES.md#theme-artwork-and-forum-content) before pushing a release tag, including a beta.
 
 ## One-time setup
 
@@ -30,17 +30,22 @@ Do not rebuild, realign, repack or modify the input. This format supports one ce
 
 ## Release a version
 
-1. In a reviewed change, set `tag` to an approved `vMAJOR.MINOR.PATCH` value, `version_name` and `version_code` to the exact APK values, and `certificate_sha256` to the independently confirmed, lowercase 64-digit public certificate fingerprint. A zero patch may be omitted from the Android version name. For example, `v1.0.0` can map to `1.0`, code `1`. Use an increasing version code for updates. Check the licenses and corresponding source for this revision.
-2. Wait for all three [Android checks](testing.md#local-checks-and-ci) on the `main` push to pass. Review the commit and create the approved tag locally on that exact commit. Keep `main` at this revision until publication finishes. Use a clean checkout. The commands below illustrate the proposed first tag.
+Use `vMAJOR.MINOR.PATCH-beta.N` for a beta, with `N` starting at 1 and no leading zeros. Its Android version name must match the full tag without `v`. The workflow marks the draft and publication as a GitHub prerelease and keeps it out of Latest. For a stable `vMAJOR.MINOR.PATCH` tag, the Android version name may omit a zero patch.
+
+Use a higher Android version code for every update, including the first stable build after a beta. For example, use code `1` for `1.0.0-beta.1`, `2` for `1.0.0-beta.2` and `3` for `1.0.0` if all three ship. Publish stable builds under a new tag; leave previous releases intact.
+
+1. In a reviewed change, set `tag` to the approved tag, `version_name` and `version_code` to the exact [APK values](../app/build.gradle.kts), and `certificate_sha256` to the independently confirmed, lowercase 64-digit public certificate fingerprint. Check the licenses and corresponding source for this revision.
+2. Wait for all three [Android checks](testing.md#local-checks-and-ci) on the `main` push to pass. From a clean checkout of that exact commit, review the commit and create the approved tag locally. Keep `main` at this revision until publication finishes. The commands below illustrate the first beta.
 
 ```sh
-git push origin v1.0.0
+git tag -a v1.0.0-beta.1 -m "TuiVoz for Android v1.0.0-beta.1" HEAD
+git push origin refs/tags/v1.0.0-beta.1
 ```
 
 3. Run the signing script. It waits for [Unsigned Android release](../.github/workflows/release-build.yml) to finish. The workflow uses a fresh Gradle home, checks the APK and uploads the unsigned file and checksum. On a separate runner it checks the archive digest and issues one SLSA attestation covering both `unsigned.apk` and `build.json`. The build record binds the repository, tag, commit, workflow, run, attempt, artifact ID and archive digest. These temporary artifacts expire after 14 days.
 
 ```sh
-./scripts/sign-release.sh v1.0.0
+./scripts/sign-release.sh v1.0.0-beta.1
 ```
 
 4. Check the displayed commit and unsigned SHA-256 before typing the tag. The script verifies the signed provenance, Android manifest, package, version, alignment and unsigned state **before** invoking your helper. It checks the resulting APK against the original bytes and the trusted certificate, including the Android 8 fallback. Save the signed SHA-256 for review.

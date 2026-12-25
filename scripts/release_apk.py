@@ -30,12 +30,20 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def is_beta(tag):
+    number = r"(?:0|[1-9][0-9]*)"
+    match = re.fullmatch(rf"v{number}\.{number}\.{number}(-beta\.[1-9][0-9]*)?", tag)
+    require(match, "Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N")
+    return match[1] is not None
+
+
 def policy(tag):
     config = json.loads((ROOT / "release/policy.json").read_text())
-    require(re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag)
-            and tag == config["tag"], "Tag not approved in release/policy.json")
+    require(isinstance(tag, str) and tag == config["tag"], "Tag not approved in release/policy.json")
+    beta = is_beta(tag)
     name = config["version_name"]
-    require(tag in (f"v{name}", f"v{name}.0") and type(config["version_code"]) is int
+    require(isinstance(name, str) and (tag == f"v{name}" or (not beta and tag == f"v{name}.0"))
+            and type(config["version_code"]) is int
             and config["version_code"] > 0, "Invalid APK version policy")
     require(re.fullmatch("[0-9a-f]{64}", config["certificate_sha256"] or ""),
             "Missing trusted signing certificate SHA-256 in release/policy.json")

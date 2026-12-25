@@ -22,6 +22,7 @@ REPO = "example/TuiVoz-android"
 TAG = "v1.0.0"
 COMMIT = "a" * 40
 CONFIG = {"tag": TAG, "version_name": "1.0", "version_code": 1, "certificate_sha256": "b" * 64}
+BETA = CONFIG | {"tag": "v1.0.0-beta.1", "version_name": "1.0.0-beta.1"}
 
 
 def archive(files):
@@ -59,6 +60,25 @@ class ReleaseChecks(unittest.TestCase):
                 policy.write_bytes(github.encode(CONFIG | change))
                 with self.assertRaises(ReleaseError):
                     apk.policy(TAG)
+
+    def test_beta_requires_exact_tag_version_and_certificate(self):
+        with patch.object(apk, "ROOT", self.folder):
+            (self.folder / "release").mkdir()
+            policy = self.folder / "release/policy.json"
+            for tag in [BETA["tag"], "v0.10.12-beta.20", "v1.0.0"]:
+                config = CONFIG | {"tag": tag, "version_name": tag[1:]}
+                policy.write_bytes(github.encode(config))
+                self.assertEqual(apk.policy(tag), config)
+            for tag in ["v1.0-beta.1", "v01.0.0-beta.1", "v1.0.0-beta", "v1.0.0-beta.0",
+                        "v1.0.0-beta.01", "v1.0.0-beta.1.0", "v1.0.0-rc.1", "v1.0.0-beta.1+build"]:
+                policy.write_bytes(github.encode(CONFIG | {"tag": tag, "version_name": tag[1:]}))
+                with self.subTest(tag=tag), self.assertRaises(ReleaseError):
+                    apk.policy(tag)
+            for change in [{"tag": TAG}, {"version_name": "1.0.0"}, {"version_name": "1.0-beta.1"},
+                           {"version_name": "1.0.0-beta.2"}, {"certificate_sha256": None}]:
+                policy.write_bytes(github.encode(BETA | change))
+                with self.subTest(change=change), self.assertRaises(ReleaseError):
+                    apk.policy(BETA["tag"])
 
     def test_block_copy_preserves_the_entire_unsigned_zip(self):
         signed = apk.attach(self.unsigned, self.block)
@@ -179,6 +199,56 @@ class ReleaseChecks(unittest.TestCase):
                        GITHUB_WORKFLOW_REF=f"{REPO}/{github.PUBLISH}@refs/heads/main")
         with patch.dict(os.environ, context), self.assertRaisesRegex(ReleaseError, "rerunning"):
             release.actions_context(REPO, CONFIG, COMMIT)
+
+    def test_beta_notice_and_version_in_verified_notes_and_approval_summary(self):
+        artifact = {"id": 42, "sha256": "c" * 64}
+
+        def fetch(repo, config, commit, folder):
+            record = github.build_record(repo, config, commit, 101, 2, artifact, self.unsigned)
+            (folder / apk.UNSIGNED).write_bytes(self.unsigned)
+            (folder / "build.json").write_bytes(github.encode(record))
+            (folder / "provenance.json").write_text("{}")
+            return {"build": record}, self.unsigned
+
+        for config, beta in [(BETA, True), (CONFIG, False)]:
+            tag = config["tag"]
+            summary = self.folder / f"{tag}.md"
+            dest = self.folder / tag
+            candidate = {"build": github.build_record(REPO, config, COMMIT, 101, 2, artifact, self.unsigned),
+                         "signature": base64.b64encode(self.block).decode(),
+                         "signed_sha256": sha(apk.attach(self.unsigned, self.block))}
+            with patch.dict(os.environ, GITHUB_RUN_ID="102", GITHUB_STEP_SUMMARY=str(summary)), \
+                    patch.object(release, "verified_build", side_effect=fetch), patch.object(release, "verify_signed"):
+                release.verify_candidate(REPO, config, candidate, dest)
+            notes = (dest / "release-notes.md").read_text()
+            self.assertIn(notes, summary.read_text())
+            self.assertIn(f"TuiVoz-{tag}.apk", notes)
+            self.assertIn(f"version {config['version_name']}, code {config['version_code']}", notes)
+            self.assertEqual("Beta prerelease" in notes, beta)
+
+    def test_beta_and_stable_release_flags_from_draft_through_publication(self):
+        (self.folder / "release-notes.md").write_text("Release notes")
+        for config, beta in [(BETA, True), (CONFIG, False)]:
+            tag = config["tag"]
+            draft = {"id": 8, "tag_name": tag, "draft": True, "prerelease": beta, "assets": []}
+            published = draft | {"draft": False, "immutable": True}
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(self.folder / "output")), \
+                    patch.object(publish, "api", side_effect=[[], draft, draft]) as api:
+                publish.new_draft(REPO, config, COMMIT, self.folder, {})
+                self.assertIs(api.call_args_list[1].kwargs["data"]["prerelease"], beta)
+            with patch.object(publish, "api", side_effect=[draft, published, published]) as api, \
+                    patch("builtins.print"):
+                publish.publish_draft(REPO, tag, 8, {})
+                update = {"draft": False, "prerelease": beta}
+                if beta:
+                    update["make_latest"] = "false"
+                api.assert_any_call(f"repos/{REPO}/releases/8", method="PATCH", data=update)
+            for index in range(3):
+                responses = [draft, published, published]
+                responses[index] = responses[index] | {"prerelease": not beta}
+                with patch.object(publish, "api", side_effect=responses) as api, self.assertRaises(ReleaseError):
+                    publish.publish_draft(REPO, tag, 8, {})
+                self.assertEqual(api.call_count, index + 1)
 
     def test_never_reuse_an_existing_draft_or_accept_substituted_assets(self):
         asset = {"name": "test.apk", "digest": "sha256:" + "e" * 64, "state": "uploaded"}

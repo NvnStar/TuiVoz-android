@@ -39,11 +39,16 @@ With the official [GitHub CLI 2.108.0](https://github.com/cli/cli/releases/tag/v
 
 ```bash
 set -euo pipefail
-tag=v1.0.0
+tag=v1.0.0-beta.1
 commit=$(git rev-parse "refs/tags/$tag^{commit}")
 test "$(git rev-parse HEAD)" = "$commit"
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 downloads=$(mktemp -d)
+case "$tag" in
+  *-beta.*) prerelease=true ;;
+  *) prerelease=false ;;
+esac
+test "$(gh release view "$tag" --repo "$repo" --json isPrerelease --jq .isPrerelease)" = "$prerelease"
 gh release verify "$tag" --repo "$repo"
 gh release download "$tag" --repo "$repo" --dir "$downloads"
 for file in "$downloads"/*; do
