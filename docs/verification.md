@@ -1,6 +1,6 @@
 # Check an APK before installing
 
-This project has not published an official APK or a trusted signing certificate fingerprint yet. The checks below let you inspect a file. Until you have a trusted fingerprint, you cannot identify an APK as an official build.
+The [release policy](../release/policy.json) records the expected signing certificate fingerprint in `certificate_sha256`. Use the policy at the tag you intend to install.
 
 ## Check the download and signer
 
