@@ -1,0 +1,97 @@
+name: Verify and publish Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Public signature and build identity from scripts/sign-release.sh
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: android-release-publication
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository_id == '1511474322' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/install-release-gh.sh
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17.0.21+1.2' # Temurin 17.0.21.1+2
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: '17093898'
+          packages: 'build-tools;35.0.0'
+      - name: Verify build provenance, reconstruct the exact APK and verify the signer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -EsB scripts/release.py verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: verified-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record the exact archive for review
+        env:
+          ARTIFACT: ${{ steps.upload.outputs.artifact-id }}
+          DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: echo "Verified archive $ARTIFACT, SHA-256 $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: verify
+    if: github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      VERIFIED_ID: ${{ needs.verify.outputs.artifact-id }}
+      VERIFIED_DIGEST: ${{ needs.verify.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/install-release-gh.sh
+      - name: Require repository release immutability
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SETTINGS_READER }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/immutable-releases" --jq .enabled)" = true
+      - name: Confirm approval, create a fresh draft and check every uploaded digest
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -EsB scripts/release.py stage
+      - name: Recheck immutability before publishing
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SETTINGS_READER }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/immutable-releases" --jq .enabled)" = true
+      - name: Recheck the approved assets, publish that draft and confirm it is immutable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+        run: python3 -EsB scripts/release.py publish

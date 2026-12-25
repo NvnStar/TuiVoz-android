@@ -1,0 +1,105 @@
+name: Unsigned Android release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: unsigned-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository_id == '1511474322' && github.ref_protected && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/install-release-gh.sh
+      - name: Require the protected tag, approved version and successful main checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -EsB scripts/release.py preflight
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17.0.21+1.2' # Temurin 17.0.21.1+2
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: '17093898' # 24.0
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+      - name: Build once in a clean Gradle home, without signing credentials or restored caches
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/release-gradle
+          TZ: UTC
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test -z "${TUIVOZ_API_BASE_URL:-}"
+          test -s app/gradle.lockfile
+          test -s gradle/verification-metadata.xml
+          echo '7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check --strict
+          grep -Fx 'distributionSha256Sum=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531' gradle/wrapper/gradle-wrapper.properties
+          grep -Fx 'Pkg.Revision=2' "$ANDROID_HOME/platforms/android-36/source.properties"
+          grep -Fx 'Pkg.Revision=37.0.3' "$ANDROID_HOME/platform-tools/source.properties"
+          mkdir "$GRADLE_USER_HOME"
+          ./gradlew --no-daemon --no-build-cache --no-configuration-cache --dependency-verification=strict :app:assembleRelease
+          python3 -EsB scripts/release.py package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/install-release-gh.sh
+      - name: Check the artifact ID and archive digest and record the build identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNSIGNED_ID: ${{ needs.build.outputs.artifact-id }}
+          UNSIGNED_DIGEST: ${{ needs.build.outputs.artifact-digest }}
+        run: python3 -EsB scripts/release.py attest
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: |
+            ${{ runner.temp }}/attestation/unsigned.apk
+            ${{ runner.temp }}/attestation/build.json
+          create-storage-record: false
+      - name: Preserve the signed SLSA bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp -- "$BUNDLE" "$RUNNER_TEMP/attestation/provenance.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: provenance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/attestation/build.json
+            ${{ runner.temp }}/attestation/provenance.json
+          if-no-files-found: error
+          retention-days: 14

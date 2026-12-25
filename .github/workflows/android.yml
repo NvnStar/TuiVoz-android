@@ -1,0 +1,97 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the checked-out history with Gitleaks
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum --check --strict
+          tar -xzf gitleaks.tar.gz gitleaks
+          printf '[extend]\nuseDefault = true\n' > rules.toml
+          touch empty.ignore
+          ./gitleaks git --config "$PWD/rules.toml" --gitleaks-ignore-path "$PWD/empty.ignore" \
+            --redact=100 --ignore-gitleaks-allow --max-decode-depth 2 --max-archive-depth 2 \
+            --log-opts='--full-history --root -m HEAD' "$GITHUB_WORKSPACE"
+
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [build, device]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17.0.21+1.2' # Temurin 17.0.21.1+2
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: '17093898' # 24.0
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: true
+          cache-read-only: ${{ github.event_name != 'push' || matrix.suite != 'build' }}
+      - name: Require dependency checks before building
+        run: |
+          test -s gradle/verification-metadata.xml
+          test -s app/gradle.lockfile
+          grep -Fx 'Pkg.Revision=2' "$ANDROID_HOME/platforms/android-36/source.properties"
+          grep -Fx 'Pkg.Revision=37.0.3' "$ANDROID_HOME/platform-tools/source.properties"
+      - name: Test release verification rules offline
+        if: matrix.suite == 'build'
+        run: python3 -EsB scripts/test_release.py
+      - name: Build app and instrumentation APKs, run unit tests and lint
+        if: matrix.suite == 'build'
+        run: ./gradlew --dependency-verification=strict :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
+      - name: Allow the runner user to accelerate the emulator
+        if: matrix.suite == 'device'
+        run: sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+      - name: Run instrumentation with gesture navigation and animations
+        if: matrix.suite == 'device'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 2048M
+          pre-emulator-launch-script: |
+            grep -Fx 'Pkg.Revision=37.3.10' "$ANDROID_HOME/emulator/source.properties"
+            grep -Fx 'Pkg.Revision=7' "$ANDROID_HOME/system-images/android-36/google_apis/x86_64/source.properties"
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -camera-back none
+          disable-animations: false
+          script: |
+            adb shell wm size 320x640
+            adb shell wm density 160
+            adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
+            adb shell settings put global animator_duration_scale 1.0
+            test "$(adb shell settings get secure navigation_mode)" = 2
+            test "$(adb shell settings get global animator_duration_scale)" = 1.0
+            ./gradlew --dependency-verification=strict :app:connectedDebugAndroidTest

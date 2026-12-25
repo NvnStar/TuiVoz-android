@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an improvement to the Android app.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing requests first. Use fictional examples and remove personal information from screenshots.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Which screen are you on, and what makes the task difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would help?
+      description: Describe how the app should behave. Include any alternatives you have tried.
+    validations:
+      required: true

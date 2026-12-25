@@ -1,0 +1,48 @@
+# Android Studio, Gradle and generated output
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+build/
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+*.apks
+*.idsig
+__pycache__/
+
+# Local backups and Git bundles
+/[Bb]ackups/
+*.bundle
+*.tar.gz
+*.tar.zst
+*.bak
+
+# Device captures and diagnostic output
+/tuivoz-*-frames.txt
+*.perfetto-trace
+*.trace
+*.hprof
+*.log
+*.har
+.DS_Store
+Thumbs.db
+
+# Local environment and signing material
+.env
+.env.*
+!.env.example
+google-services.json
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+key.properties
+keystore.properties
+signing.properties
+*-signing.properties
