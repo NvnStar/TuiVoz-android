@@ -1,6 +1,6 @@
 # Maintainer releases
 
-**Release automation is disabled until the [release policy](../release/policy.json) contains the trusted public certificate fingerprint.** The first planned prerelease is `v1.0.0-beta.1`. Resolve the [artwork permissions](../THIRD_PARTY_NOTICES.md#theme-artwork-and-forum-content) before pushing a release tag, including a beta.
+The [release policy](../release/policy.json) pins the signing certificate fingerprint for `v1.0.0-beta.1`. **Resolve the [artwork permissions](../THIRD_PARTY_NOTICES.md#theme-artwork-and-forum-content) before pushing a release tag, including a beta.**
 
 ## One-time setup
 
