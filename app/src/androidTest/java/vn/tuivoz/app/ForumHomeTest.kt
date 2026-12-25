@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
@@ -44,16 +45,11 @@ import vn.tuivoz.app.data.local.AppDatabase
 import vn.tuivoz.app.data.cache.CacheKind
 import vn.tuivoz.app.data.cache.ReadCacheRepository
 
-class ForumHomeTest {
-    @get:Rule val compose = createComposeRule()
+private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TuiVozApplication
 
-    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TuiVozApplication
+private const val verifiedGuest = """{"loggedIn":false,"me":null,"accounts":[]}"""
 
-    private val verifiedGuest = """{"loggedIn":false,"me":null,"accounts":[]}"""
-    private val unverified = """{"loggedIn":false}"""
-    private val signedIn = """{"loggedIn":true,"me":{"user_id":1,"username":"Một"}}"""
-
-    private fun nodes(): String = """{"nodes":[
+private fun nodes(): String = """{"nodes":[
         {"node_id":1,"node_type_id":"Category","title":"Nhóm chuyên mục"},
         {"node_id":33,"parent_node_id":1,"node_type_id":"Forum","title":"Điểm báo"},
         {"node_id":17,"parent_node_id":1,"node_type_id":"Forum","title":"Chuyện trò linh tinh"},
@@ -66,9 +62,13 @@ class ForumHomeTest {
         {"node_id":56,"parent_node_id":1,"node_type_id":"Forum","title":"Linh kiện"}
     ]}"""
 
-    private fun emptyThreads() = 200 to """{"threads":[],"pagination":{"last_page":1}}"""
+private fun emptyThreads() = 200 to """{"threads":[],"pagination":{"last_page":1}}"""
 
-    @Test fun sharedDirectoryIsViewerScoped() = directoryIsolation(true)
+class ForumHomeRestorationTest {
+    // The default unconfined rule can resume restored effects on the DataStore or HTTP worker.
+    // Queue them on the Compose test clock, which advances on the UI thread.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createComposeRule(effectContext = StandardTestDispatcher())
 
     @Test fun restoredBoardWaitsForVerifiedSlots() = restoreBoard(false)
     @Test fun restoredBoardRemovedByDefaultSlotsReturnsHome() = restoreBoard(true)
@@ -110,6 +110,15 @@ class ForumHomeTest {
             }
         }
     }
+}
+
+class ForumHomeTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val unverified = """{"loggedIn":false}"""
+    private val signedIn = """{"loggedIn":true,"me":{"user_id":1,"username":"Một"}}"""
+
+    @Test fun sharedDirectoryIsViewerScoped() = directoryIsolation(true)
     @Test fun standaloneDirectoryIsViewerScoped() = directoryIsolation(false)
 
     private fun directoryIsolation(shared: Boolean) {
