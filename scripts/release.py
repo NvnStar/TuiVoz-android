@@ -14,7 +14,7 @@ from pathlib import Path
 
 import release_github as github
 from release_apk import (
-    ROOT, UNSIGNED, ReleaseError, attach, check_unsigned, policy, require, sha, verify_signed,
+    ROOT, UNSIGNED, ReleaseError, attach, check_unsigned, is_beta, policy, require, sha, verify_signed,
 )
 from release_github import api, encode
 
@@ -142,8 +142,12 @@ def verify_candidate(repo, config, candidate, folder):
         shutil.copyfile(ROOT / path, folder / Path(path).name)
     source = f"https://github.com/{repo}/tree/{commit}"
     record = expected["build"]
+    notice = ""
+    if is_beta(config["tag"]):
+        notice = "**Beta prerelease.** Include the app and Android versions when reporting issues.\n\n"
     notes = (
         f"# TuiVoz for Android {config['tag']}\n\n"
+        f"{notice}"
         f"Install `{output.name}` (Android 8+, version {config['version_name']}, code {config['version_code']}). "
         f"Check the [verification guide]({source}/docs/verification.md) before installing.\n\n"
         f"- Signed APK SHA-256: `{digest}`\n"
