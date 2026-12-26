@@ -124,6 +124,12 @@ def asset_names(config):
             "release-notes.md", *[Path(p).name for p in LICENSES]]
 
 
+def release_highlights(tag):
+    path = ROOT / "release" / "notes" / f"{tag}.md"
+    changes = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    return f"### What's new\n\n{changes}\n\n" if changes else ""
+
+
 def verify_candidate(repo, config, candidate, folder):
     folder.mkdir()
     commit = candidate["build"]["commit"]
@@ -140,27 +146,36 @@ def verify_candidate(repo, config, candidate, folder):
     (folder / "verification.json").write_bytes(encode(verification))
     for path in LICENSES:
         shutil.copyfile(ROOT / path, folder / Path(path).name)
-    source = f"https://github.com/{repo}/tree/{commit}"
+    project = f"https://github.com/{repo}"
+    files = f"{project}/blob/{commit}"
+    tag = config["tag"]
+    download = f"{project}/releases/download/{tag}/{output.name}"
     record = expected["build"]
-    notice = ""
-    if is_beta(config["tag"]):
-        notice = "**Beta prerelease.** Include the app and Android versions when reporting issues.\n\n"
+    notice = "> **Beta prerelease.** Bugs may occur.\n\n" if is_beta(tag) else ""
     notes = (
-        f"# TuiVoz for Android {config['tag']}\n\n"
+        "## TuiVoz for Android\n\n"
+        f"**[Download APK]({download})** · Android 8.0+\n\n"
         f"{notice}"
-        f"Install `{output.name}` (Android 8+, version {config['version_name']}, code {config['version_code']}). "
-        f"Check the [verification guide]({source}/docs/verification.md) before installing.\n\n"
+        f"{release_highlights(tag)}"
+        "<details>\n<summary>Verification and build information</summary>\n\n"
+        f"`{output.name}` · version {config['version_name']}, code {config['version_code']}\n\n"
+        f"[Verify the signed APK]({files}/docs/verification.md#check-the-download-and-signer) "
+        "before installing. Do not install `unsigned.apk`.\n\n"
         f"- Signed APK SHA-256: `{digest}`\n"
         f"- Signing certificate SHA-256: `{config['certificate_sha256']}`\n"
         f"- Unsigned APK SHA-256: `{sha(unsigned)}`\n"
-        f"- [Corresponding source and build instructions]({source}) at `{commit}`\n"
-        f"- Build run {record['run_id']}, attempt {record['attempt']}, artifact {record['artifact']['id']}\n\n"
-        "The unsigned APK and provenance are for verification only. See LICENSE and THIRD_PARTY_NOTICES.md.\n"
+        f"- [Source and build instructions]({project}/tree/{commit}) at `{commit}`\n"
+        f"- [Build run {record['run_id']}]({project}/actions/runs/{record['run_id']}/attempts/{record['attempt']}), "
+        f"attempt {record['attempt']}, artifact {record['artifact']['id']}\n\n"
+        f"[Build provenance]({files}/docs/verification.md#verify-a-release-and-its-build-provenance) · "
+        f"[Release files]({files}/docs/verification.md#release-files-explained) · "
+        f"[License]({files}/LICENSE) · [Third-party notices]({files}/THIRD_PARTY_NOTICES.md)\n\n"
+        "</details>\n"
     )
     (folder / "release-notes.md").write_text(notes)
     (folder / "SHA256SUMS").write_bytes(checksums(folder, asset_names(config)))
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write(notes + "\nCompare the signed APK digest with your local terminal before approval.\n")
+        summary.write(f"Compare the signed APK SHA-256 with your local terminal before approval: `{digest}`\n\n" + notes)
 
 
 def audit(tag, commit, folder):

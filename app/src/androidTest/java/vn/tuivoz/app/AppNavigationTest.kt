@@ -1676,12 +1676,15 @@ class AppNavigationTest {
         val dispatcher = compose.activity.onBackPressedDispatcher
         compose.onNodeWithContentDescription("Cài đặt").performClick()
         val index = compose.onRoot().captureToImage().toPixelMap()
-        compose.onNodeWithText("Hiển thị").performClick()
+        val display = compose.onNodeWithText("Hiển thị")
+        // Back restores focus to the selected row, changing its pixels after the preview.
+        val sampleTop = display.fetchSemanticsNode().boundsInRoot.bottom.roundToInt()
+        display.performClick()
         val detail = compose.onRoot().captureToImage().toPixelMap()
         fun matchesIndex(): Int {
             val current = compose.onRoot().captureToImage().toPixelMap()
             var matches = 0
-            for (y in index.height / 6 until index.height * 3 / 4 step 3) {
+            for (y in sampleTop until index.height * 3 / 4 step 3) {
                 for (x in 0 until index.width step 3) {
                     if (kotlin.math.abs(index[x,y].red - detail[x,y].red) > .25f && current[x,y] == index[x,y]) matches++
                 }

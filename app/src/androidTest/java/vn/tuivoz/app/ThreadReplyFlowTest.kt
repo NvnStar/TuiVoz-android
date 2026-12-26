@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -233,8 +235,20 @@ class ThreadReplyFlowTest {
         compose.waitUntil("Keyboard dismissed before scrolling to quotes", 5_000) {
             compose.runOnIdle { ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime) == false }
         }
-        compose.onNodeWithText("Xem tất cả trích dẫn").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Bỏ trích dẫn của Lan, số 1").performScrollTo().performClick()
+        // Both controls are at the top of the form. Bound scrolling even if the IME reopens.
+        val form = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("2 trích dẫn")))
+        fun clickQuoteControl(control: SemanticsNodeInteraction, description: String) {
+            compose.waitUntil(description, 5_000) {
+                if (!control.isDisplayed()) {
+                    val offset = form.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+                    if (offset > 0) form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -offset) }
+                }
+                control.isDisplayed()
+            }
+            control.performClick()
+        }
+        clickQuoteControl(compose.onNodeWithText("Xem tất cả trích dẫn"), "Show all quotes visible")
+        clickQuoteControl(compose.onNodeWithContentDescription("Bỏ trích dẫn của Lan, số 1"), "Remove first quote visible")
         assertFalse(fixture.requests.contains(posts))
         compose.onNodeWithText("Gửi trả lời").assertIsDisplayed().performTouchInput { doubleClick() }
         await("Đã gửi trả lời")

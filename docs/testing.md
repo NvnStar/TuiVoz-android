@@ -8,11 +8,13 @@ Run these commands at the repository root with the [development toolchain](devel
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
 ```
 
-The [Android workflow](../.github/workflows/android.yml) runs on pull requests, pushes to `main` and manual dispatch. It has three checks:
+The [Android workflow](../.github/workflows/android.yml) runs on pull requests, pushes to `main` and manual dispatch. Branch protection and release verification use three required checks:
 
 - **secrets** verifies the Gitleaks download against its pinned SHA-256 and scans the history reachable from the checked-out commit with redacted output.
-- **verify (build)** runs the commands above and the offline release checks below. Both Gradle jobs validate the wrapper and require [locked dependencies and verified checksums](development.md#updating-dependencies). Only the build job on pushes to `main` saves Gradle caches.
-- **verify (device)** runs the instrumentation suite on an API 36 Google APIs x86_64 emulator. It uses the portrait size below, gesture navigation and 1× animator duration. Turning animations off can cause gesture tests to skip.
+- **verify (build)** builds both debug APKs, runs the JVM tests and lint, and runs the offline release checks below.
+- **verify (device)** requires both parallel `instrumentation` jobs to pass. AndroidJUnitRunner divides the suite between two API 36 Google APIs x86_64 emulators. Each uses the portrait size below, gesture navigation and 1× animator duration. Turning animations off can cause gesture tests to skip.
+
+All Gradle jobs validate the wrapper and require [locked dependencies and verified checksums](development.md#updating-dependencies). They reuse cacheable build outputs and rerun the test tasks. Only the build job on pushes to `main` saves Gradle caches. Tagged releases still use a fresh Gradle home with caching disabled.
 
 The jobs have read-only repository access and run without release credentials. The workflow checks SDK package revisions so a runner image change is visible. If a revision check fails, verify the new package and rerun the relevant tests before updating the pin.
 
@@ -43,6 +45,15 @@ Use a disposable API 36+ emulator with gesture navigation enabled for predictive
 ```sh
 adb devices
 ./gradlew :app:connectedDebugAndroidTest
+```
+
+For a CI failure, open the failed `instrumentation` job for the test log. To reproduce one shard, set `shardIndex` to its job number (`0` or `1`):
+
+```sh
+./gradlew --build-cache --dependency-verification=strict \
+  -Pandroid.testInstrumentationRunnerArguments.numShards=2 \
+  -Pandroid.testInstrumentationRunnerArguments.shardIndex=0 \
+  :app:connectedDebugAndroidTest --rerun
 ```
 
 The Compose suite lives in [app/src/androidTest](../app/src/androidTest/java/vn/tuivoz/app/). `ForumReadFixture` in `ForumExperienceTest.kt` wraps raw fixture data in a v1 envelope. For cache tests, attach a Room-backed read cache explicitly as in `MotionAndLoadingTest.kt`. Use synthetic identities, responses and media. Keep personal data out of fixtures, reports and screen captures.

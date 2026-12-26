@@ -14,7 +14,9 @@ This independent project has no affiliation with or endorsement from voz.vn.
 
 ## Install
 
-There is no official APK release yet. For now, [build the app from source](#build-and-run). Once a release is available, use the signed APK from **Releases** in this repository and [verify it before installing](docs/verification.md).
+1. Open [Releases](https://github.com/NvnStar/TuiVoz-android/releases) and choose a version. Betas are marked **Pre-release**.
+2. Download **`TuiVoz-<tag>.apk`** for Android 8.0+. The `unsigned.apk` file is for build verification only.
+3. [Verify the signed APK](docs/verification.md#check-the-download-and-signer) before installing it.
 
 **Protect your drafts.** Debug and release builds share the package name `vn.tuivoz.app`. Android requires compatible signing certificates for updates. Uninstalling to switch builds deletes local drafts, and a settings export does not include them. Save important text separately first.
 

@@ -200,6 +200,16 @@ class ReleaseChecks(unittest.TestCase):
         with patch.dict(os.environ, context), self.assertRaisesRegex(ReleaseError, "rerunning"):
             release.actions_context(REPO, CONFIG, COMMIT)
 
+    def test_highlights_only_appear_for_the_matching_tag_with_content(self):
+        notes = self.folder / "release" / "notes"
+        notes.mkdir(parents=True)
+        with patch.object(release, "ROOT", self.folder):
+            (notes / f"{TAG}.md").write_text("\n- Improved scrolling.\n")
+            self.assertEqual(release.release_highlights(TAG), "### What's new\n\n- Improved scrolling.\n\n")
+            self.assertEqual(release.release_highlights(BETA["tag"]), "")
+            (notes / f"{TAG}.md").write_text(" \n")
+            self.assertEqual(release.release_highlights(TAG), "")
+
     def test_beta_notice_and_version_in_verified_notes_and_approval_summary(self):
         artifact = {"id": 42, "sha256": "c" * 64}
 
@@ -217,14 +227,31 @@ class ReleaseChecks(unittest.TestCase):
             candidate = {"build": github.build_record(REPO, config, COMMIT, 101, 2, artifact, self.unsigned),
                          "signature": base64.b64encode(self.block).decode(),
                          "signed_sha256": sha(apk.attach(self.unsigned, self.block))}
+            highlights = "### What's new\n\n- Improved scrolling.\n\n" if beta else ""
             with patch.dict(os.environ, GITHUB_RUN_ID="102", GITHUB_STEP_SUMMARY=str(summary)), \
+                    patch.object(release, "release_highlights", return_value=highlights), \
                     patch.object(release, "verified_build", side_effect=fetch), patch.object(release, "verify_signed"):
                 release.verify_candidate(REPO, config, candidate, dest)
             notes = (dest / "release-notes.md").read_text()
-            self.assertIn(notes, summary.read_text())
-            self.assertIn(f"TuiVoz-{tag}.apk", notes)
-            self.assertIn(f"version {config['version_name']}, code {config['version_code']}", notes)
-            self.assertEqual("Beta prerelease" in notes, beta)
+            approval = summary.read_text()
+            self.assertIn(notes, approval)
+            self.assertIn(candidate["signed_sha256"], approval.split("<details>")[0])
+            visible, details = notes.split("<details>\n<summary>Verification and build information</summary>\n\n")
+            self.assertTrue(details.endswith("\n\n</details>\n"))
+            project = f"https://github.com/{REPO}"
+            filename = f"TuiVoz-{tag}.apk"
+            self.assertIn(f"[Download APK]({project}/releases/download/{tag}/{filename})", visible)
+            self.assertIn("Android 8.0+", visible)
+            self.assertEqual("Beta prerelease" in visible, beta)
+            self.assertEqual("What's new" in visible, bool(highlights))
+            self.assertNotIn("unsigned.apk", visible)
+            self.assertIn("Do not install `unsigned.apk`", details)
+            self.assertIn(f"{project}/blob/{COMMIT}/docs/verification.md#release-files-explained", details)
+            self.assertIn(f"{project}/actions/runs/101/attempts/2", details)
+            for value in (candidate["signed_sha256"], config["certificate_sha256"], sha(self.unsigned), COMMIT):
+                self.assertNotIn(value, visible)
+                self.assertIn(f"`{value}`", details)
+            self.assertIn(f"version {config['version_name']}, code {config['version_code']}", details)
 
     def test_beta_and_stable_release_flags_from_draft_through_publication(self):
         (self.folder / "release-notes.md").write_text("Release notes")

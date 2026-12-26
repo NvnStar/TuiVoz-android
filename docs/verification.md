@@ -1,22 +1,33 @@
 # Check an APK before installing
 
-The [release policy](../release/policy.json) records the expected signing certificate fingerprint in `certificate_sha256`. Use the policy at the tag you intend to install.
+Download **`TuiVoz-<tag>.apk`** from [Releases](https://github.com/NvnStar/TuiVoz-android/releases). The filename includes the full tag, including its leading `v` and any beta suffix. **Do not install `unsigned.apk`.**
+
+- **Before installing:** [Check the download and signer](#check-the-download-and-signer), then [check the package and version](#check-the-package-and-version).
+- **Auditing a release:** [Verify the assets and build provenance](#verify-a-release-and-its-build-provenance), then [rebuild from source](#independently-rebuild-and-compare).
+- **Publishing a version:** Follow the [maintainer guide](releasing.md).
 
 ## Check the download and signer
 
-Use the signed APK for the intended version from this repository's **Releases** page. You need the expected SHA-256 checksum for that exact file and the publisher's **signing certificate SHA-256 fingerprint**. Confirm the fingerprint through an independent trusted source, such as a previously verified release using the same signing key.
+You need two SHA-256 values:
 
-On Linux with Android SDK Build Tools 35.0.0 installed, set `apk` to the downloaded file:
+| Value | Where to find it | What it identifies |
+| --- | --- | --- |
+| APK checksum | The signed APK's line in `SHA256SUMS` or the signed APK digest in `release-notes.md` | The exact file for this version |
+| Certificate fingerprint | `certificate_sha256` in [release/policy.json](../release/policy.json) at the intended tag | The signing identity shared by compatible updates |
 
-```sh
-apk='downloaded.apk'
+Confirm the fingerprint through an independent trusted source, such as a previously verified release using the same signing key.
+
+On Linux with Android SDK Build Tools 35.0.0 installed, run these commands in Bash. Enter the path to the signed APK when prompted.
+
+```bash
+read -r -p 'Signed APK path: ' apk
 sha256sum -- "$apk"
 "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
 ```
 
-1. Compare the first command's output with the **APK checksum** for that version. This value changes with the file.
+1. Compare the `sha256sum` output with the **APK checksum** for that version.
 2. Require `apksigner` to exit successfully, both v2 and v3 to verify, and exactly one signer.
-3. Compare **Signer #1 certificate SHA-256 digest** with the trusted certificate fingerprint. The file checksum and the certificate fingerprint are different values. Stop if a check fails, a signer is unexpected or the fingerprint is unavailable.
+3. Compare **Signer #1 certificate SHA-256 digest** with the trusted certificate fingerprint. Stop if either value is unavailable or any check fails.
 
 ## Check the package and version
 
@@ -31,18 +42,31 @@ apkanalyzer manifest debuggable "$apk"
 
 Expect `vn.tuivoz.app`, the advertised version name and code, and `false` for debuggable. If Android rejects an update, keep the installed app and investigate before uninstalling. Uninstalling removes local drafts.
 
+## Release files explained
+
+| Files | Purpose |
+| --- | --- |
+| `TuiVoz-<tag>.apk` | The only installable download |
+| `SHA256SUMS`, `release-notes.md` | File checksums and a permanent copy of the release notes |
+| `unsigned.apk`, `build.json`, `provenance.json` | The original CI build, its build record and the signed attestation covering both |
+| `verification.json` | The verification run, signed APK checksum and signing certificate fingerprint |
+| `LICENSE`, `THIRD_PARTY_NOTICES.md`, `Apache-2.0.txt`, `catppuccin.txt`, `protobuf.txt` | Terms and attribution for the app and its dependencies |
+| Source code (ZIP or tar.gz) | GitHub's automatic source archives. Use a Git checkout for the rebuild below. |
+
 ## Verify a release and its build provenance
 
-The following steps apply to releases made with the [maintainer workflow](releasing.md). Use a trusted checkout of the public repository at the intended tag. Review the tag's commit and the fingerprint in [release/policy.json](../release/policy.json) against independent trusted information. The tag below is an example.
+Use a trusted checkout of the public repository at the intended tag. Review the tag's commit and the fingerprint in [release/policy.json](../release/policy.json) against independent trusted information. The commands below use the exact tag at `HEAD`.
 
-With the official [GitHub CLI 2.108.0](https://github.com/cli/cli/releases/tag/v2.108.0) Linux amd64 binary, run from the repository root in Bash. Stop on any failure.
+### Download and audit the assets
+
+Use the [release tools and pinned GitHub CLI](releasing.md#local-signing-environment). Only GitHub read access is needed for this audit. Run from the repository root in Bash and keep the same shell for the following steps. Stop on any failure.
 
 ```bash
 set -euo pipefail
-tag=v1.0.0-beta.1
+tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD)
 commit=$(git rev-parse "refs/tags/$tag^{commit}")
 test "$(git rev-parse HEAD)" = "$commit"
-repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+repo=NvnStar/TuiVoz-android
 downloads=$(mktemp -d)
 case "$tag" in
   *-beta.*) prerelease=true ;;
@@ -57,7 +81,9 @@ done
 python3 -EsB scripts/release.py audit "$tag" "$commit" "$downloads"
 ```
 
-The audit checks all expected asset checksums, the exact workflow and tag, the commit and GitHub-hosted build attempt, and the two attested subjects: `unsigned.apk` and `build.json`. It checks the manifest, copies the public signature onto the unsigned bytes, requires an exact match with `TuiVoz-<tag>.apk` and verifies the signer for both current and older Android devices. The archived bundle works after temporary Actions artifacts expire. Install only the signed file.
+The audit checks the asset checksums, workflow, tag, commit, GitHub-hosted build attempt and the attestation for `unsigned.apk` and `build.json`. It checks the manifest, copies the public signature onto the unsigned bytes, requires an exact match with `TuiVoz-<tag>.apk` and verifies the signer for current and older Android devices. The published bundle remains usable after temporary Actions artifacts expire.
+
+### Inspect the build attestation separately
 
 To inspect provenance separately from the project scripts, use the same variables:
 
@@ -73,7 +99,11 @@ Compare both hashes with `verificationResult.statement.subject`. Match `verifica
 
 ## Independently rebuild and compare
 
-Use a separate clean Linux x86-64 environment with no signing settings, a fresh checkout of the reviewed commit, and the verified downloads above. Match the [build workflow](../.github/workflows/release-build.yml): Temurin 17.0.21.1+2, SDK platform 36 revision 2, Build Tools 35.0.0, platform-tools 37.0.3 and the checked-in Gradle wrapper. Keep the default server configuration. Do not use a signing workstation with local Gradle signing settings for this step.
+### Compare the unsigned build
+
+Use a clean Linux x86-64 environment without signing settings. Start with a fresh Git checkout at the reviewed tag and the verified downloads above. The APK embeds the Git revision in `META-INF/version-control-info.textproto`, so an earlier checkout can produce a different checksum even when the app code is identical.
+
+Match the JDK and Android SDK revisions in the [build workflow](../.github/workflows/release-build.yml) at that tag. Use the checked-in Gradle wrapper and default server configuration.
 
 ```bash
 export GRADLE_USER_HOME="$(mktemp -d)"
@@ -83,6 +113,8 @@ unset TUIVOZ_API_BASE_URL
 rebuilt=app/build/outputs/apk/release/app-release-unsigned.apk
 cmp -- "$rebuilt" "$downloads/unsigned.apk"
 ```
+
+### Reconstruct the signed APK
 
 For an independent signature copy, use the pinned `apksigcopier` 1.1.1 Python wheel in this disposable environment. Its upstream is archived. The project scripts do not depend on it. Check the wheel hash before importing it.
 
@@ -104,4 +136,4 @@ PY
 cmp -- "$scratch/copied.apk" "$signed"
 ```
 
-Require both comparisons to exit successfully and the verified certificate to match your trusted fingerprint. If they differ, preserve the files and tool versions for investigation. Two builds on the same host have matched locally; cross-machine reproducibility remains unconfirmed.
+Require both `cmp` commands to exit successfully and the verified certificate to match your trusted fingerprint. If they differ, preserve the files and tool versions for investigation.
