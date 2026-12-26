@@ -210,18 +210,19 @@ class AdaptiveNavigationTest {
         // The second picker owns a new dialog window. It can be drawn before it has input focus.
         val field = compose.onNode(hasSetTextAction() and hasText("Trang 1–474"))
         val dialog = (field.fetchSemanticsNode().root as ViewRootForTest).view
-        fun keyboardVisible() = compose.runOnIdle {
-            ViewCompat.getRootWindowInsets(dialog)?.isVisible(WindowInsetsCompat.Type.ime())
-        }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+                .bufferedReader().use { it.readText() }
+        fun keyboardVisible() = shell("dumpsys input_method").contains("mInputShown=true")
         compose.waitUntil("Page picker has window focus", 5_000) { compose.runOnIdle { dialog.hasWindowFocus() } }
         field.assertIsDisplayed().performTouchInput { click() }.assertIsFocused()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
         // Android gives the IME the first Back while the page entry has the keyboard open.
         compose.waitUntil("Page entry keyboard opens", 5_000) { keyboardVisible() == true }
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        shell("input keyevent KEYCODE_BACK")
         compose.waitUntil("First Back hides the keyboard", 3_000) { keyboardVisible() == false }
         compose.onNodeWithContentDescription("Trang đầu").assertIsDisplayed()
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        shell("input keyevent KEYCODE_BACK")
         compose.waitUntil("Second Back closes the page picker", 3_000) {
             compose.onAllNodesWithContentDescription("Trang đầu").fetchSemanticsNodes().isEmpty()
         }
