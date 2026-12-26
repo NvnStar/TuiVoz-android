@@ -1,8 +1,19 @@
 # Maintainer releases
 
-The [release policy](../release/policy.json) pins the signing certificate fingerprint for `v1.0.0-beta.1`. **Resolve the [artwork permissions](../THIRD_PARTY_NOTICES.md#theme-artwork-and-forum-content) before pushing a release tag, including a beta.**
+For installation and download checks, see [APK verification](verification.md). This guide covers publishing a beta or stable release from `NvnStar/TuiVoz-android`.
+
+| When | Where to start |
+| --- | --- |
+| Setting up a repository or signing machine | [Repository protections](#repository-protections) · [Local signing](#local-signing-environment) |
+| Preparing a version | [Version policy](#release-a-version) · [Tag the reviewed commit](#2-tag-the-reviewed-commit) |
+| Signing and publishing | [Sign locally](#3-verify-and-sign-the-ci-build) · [Review](#4-stage-and-review-the-candidate) · [Approve](#5-approve-and-verify-publication) |
+| A check failed or publication stopped | [Recovery instructions](#if-a-check-fails) |
+
+**Before tagging any release, including a beta, resolve the [artwork permissions](../THIRD_PARTY_NOTICES.md#theme-artwork-and-forum-content).**
 
 ## One-time setup
+
+### Repository protections
 
 1. Review and protect `main`. Require review of changes to the build, wrappers, dependencies, release policy, scripts and workflows. Restrict creation of `v*` tags to trusted maintainers and prevent updates and deletion. The workflows check for protected refs and the current `main` commit. Protection settings determine who can create those refs.
 2. Enable [immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases). Limit release writers, prevent concurrent draft edits and keep this setting enabled. The release API cannot atomically check settings, assets and publication in a single request.
@@ -12,7 +23,11 @@ The [release policy](../release/policy.json) pins the signing certificate finger
 
 ### Local signing environment
 
-Use a trusted Linux x86-64 shell with Bash, Git, Python 3.10+, JDK 17, `ANDROID_HOME` with Build Tools 35.0.0, and the official [GitHub CLI 2.108.0](https://github.com/cli/cli/releases/tag/v2.108.0) Linux amd64 binary on `PATH`. The CLI executable digest is pinned in [release_github.py](../scripts/release_github.py); CI also checks the [archive checksum](../scripts/install-release-gh.sh). Authenticate locally with repository read access and Actions write access for dispatch. The Git identity used to push tags needs separate permission to create protected tags.
+- **Tools:** Trusted Linux x86-64 machine, Bash, Git, Python 3.10+, JDK 17 and `ANDROID_HOME` with Build Tools 35.0.0.
+- **GitHub CLI:** Put the official Linux amd64 binary pinned in the [CI installer](../scripts/install-release-gh.sh) on `PATH`. Compare `sha256sum "$(command -v gh)"` with `GH_SHA256` in [release_github.py](../scripts/release_github.py). Distribution packages can have a different digest for the same version.
+- **Access:** Authenticate locally with repository read access and Actions write access for dispatch. The Git identity used to push tags needs separate permission to create protected tags.
+
+#### Private signing helper
 
 Provide a private executable named `tuivoz-sign-apk` on `PATH` outside this checkout. It receives exactly two absolute paths: the verified unsigned APK (`$1`) and the new signed APK (`$2`). It runs in a temporary directory. Keep all signing configuration under your own control and let [apksigner](https://developer.android.com/tools/apksigner) prompt for passwords directly in your terminal. Never put passwords in arguments, files in this repository, shell history or CI logs.
 
@@ -30,28 +45,73 @@ Do not rebuild, realign, repack or modify the input. This format supports one ce
 
 ## Release a version
 
-Use `vMAJOR.MINOR.PATCH-beta.N` for a beta, with `N` starting at 1 and no leading zeros. Its Android version name must match the full tag without `v`. The workflow marks the draft and publication as a GitHub prerelease and keeps it out of Latest. For a stable `vMAJOR.MINOR.PATCH` tag, the Android version name may omit a zero patch.
+### 1. Review the version and certificate
 
-Use a higher Android version code for every update, including the first stable build after a beta. For example, use code `1` for `1.0.0-beta.1`, `2` for `1.0.0-beta.2` and `3` for `1.0.0` if all three ship. Publish stable builds under a new tag; leave previous releases intact.
+| Channel | Tag | Android version name | GitHub release |
+| --- | --- | --- | --- |
+| Beta | `vMAJOR.MINOR.PATCH-beta.N` | Full tag without `v`; `N` starts at 1, no leading zeros | Prerelease in draft and on publication, excluded from Latest |
+| Stable | `vMAJOR.MINOR.PATCH` | Tag without `v`; a zero patch may be omitted | Stable release |
 
-1. In a reviewed change, set `tag` to the approved tag, `version_name` and `version_code` to the exact [APK values](../app/build.gradle.kts), and `certificate_sha256` to the independently confirmed, lowercase 64-digit public certificate fingerprint. Check the licenses and corresponding source for this revision.
-2. Wait for all three [Android checks](testing.md#local-checks-and-ci) on the `main` push to pass. From a clean checkout of that exact commit, review the commit and create the approved tag locally. Keep `main` at this revision until publication finishes. The commands below illustrate the first beta.
+Increase the Android version code for every update, including the first stable build after a beta. Publish each build under a new tag and leave previous releases intact.
 
-```sh
-git tag -a v1.0.0-beta.1 -m "TuiVoz for Android v1.0.0-beta.1" HEAD
-git push origin refs/tags/v1.0.0-beta.1
+In a reviewed change, update the [release policy](../release/policy.json):
+
+- Set `tag` to the approved new tag and match `version_name` and `version_code` to the [app build script](../app/build.gradle.kts).
+- Check `certificate_sha256` against the independently confirmed public certificate fingerprint (64 lowercase hexadecimal digits). Keep the same signing identity for updates.
+- Review the licenses, notices and corresponding source for this revision.
+
+**Optional release highlights:** Add short Markdown bullets to `release/notes/<tag>.md` using the full tag, including `v`. The workflow adds the **What's new** heading when the file has content. Omit the file to skip that section. The download link, beta notice and collapsible verification details are generated automatically.
+
+### 2. Tag the reviewed commit
+
+Wait for all three [Android checks](testing.md#local-checks-and-ci) to pass on the exact `main` push. Review the commit from a clean checkout. **Keep `main` at this revision until publication finishes.**
+
+Run from the repository root in Bash. Read the proposed tag from the policy and check it against the reviewed change.
+
+```bash
+tag=$(python3 -c 'import json; print(json.load(open("release/policy.json"))["tag"])')
+printf 'Proposed tag: %s\n' "$tag"
+git status --short --branch
+git log -1 --format='%H %s'
 ```
 
-3. Run the signing script. It waits for [Unsigned Android release](../.github/workflows/release-build.yml) to finish. The workflow uses a fresh Gradle home, checks the APK and uploads the unsigned file and checksum. On a separate runner it checks the archive digest and issues one SLSA attestation covering both `unsigned.apk` and `build.json`. The build record binds the repository, tag, commit, workflow, run, attempt, artifact ID and archive digest. These temporary artifacts expire after 14 days.
+Only after confirming a new tag, a clean checkout and the expected commit, run in the same shell:
 
-```sh
-./scripts/sign-release.sh v1.0.0-beta.1
+```bash
+git tag -a "$tag" -m "TuiVoz for Android $tag" HEAD && git push origin "refs/tags/$tag"
 ```
 
-4. Check the displayed commit and unsigned SHA-256 before typing the tag. The script verifies the signed provenance, Android manifest, package, version, alignment and unsigned state **before** invoking your helper. It checks the resulting APK against the original bytes and the trusted certificate, including the Android 8 fallback. Save the signed SHA-256 for review.
-5. Type `stage` only when ready to share the candidate. The dispatch contains build identifiers, digests and the public APK signing block. **Anyone with access to these data can reconstruct the signed APK before release approval.** The script removes its temporary files on exit.
-6. Open the [verification workflow](../.github/workflows/release-publish.yml) run printed by the script. It fetches the original artifacts independently, checks provenance again, reconstructs the APK, requires the exact signed digest and verifies the Android signatures. Compare the summary with the local commit, fingerprint and signed digest. Review the `verified-…` archive, release notes and source. Reject discrepancies. The archive expires after seven days.
-7. Explicitly approve the `release` deployment in GitHub. The protected job rechecks the run, tag, artifacts and repository settings, creates a new draft and verifies each uploaded asset. It checks the settings and draft again, publishes that exact draft, then checks immutability and asset digests. The release notes and verification evidence are separate assets because the release description remains editable. Complete the [public checks](verification.md) from an independent environment.
+### 3. Verify and sign the CI build
+
+The tag starts [Unsigned Android release](../.github/workflows/release-build.yml). It uses a fresh Gradle home, checks the APK and uploads the unsigned file and checksum. A separate runner checks the archive digest and issues a SLSA attestation covering `unsigned.apk` and `build.json`. The build record identifies the repository, tag, commit, workflow, run, attempt, artifact ID and archive digest. The artifacts expire after **14 days**.
+
+Run the signing script in your trusted local terminal. It waits for the build and checks provenance, manifest, package, version, alignment and unsigned state before invoking the helper.
+
+```sh
+./scripts/sign-release.sh "$tag"
+```
+
+At the first prompt, compare the commit, build attempt and unsigned SHA-256 with the reviewed build. For a reproducibility check before publication, follow the [unsigned build instructions](verification.md#compare-the-unsigned-build) through `:app:assembleRelease` on a separate machine. Compare `sha256sum app/build/outputs/apk/release/app-release-unsigned.apk` with the displayed digest. Type the exact tag to sign locally.
+
+The script checks the signed APK against the original bytes and trusted certificate, including the Android 8 fallback. **Save the commit, both APK digests and the certificate fingerprint** for the approval review.
+
+### 4. Stage and review the candidate
+
+Type `stage` only when ready to share the candidate. The dispatch sends build identifiers, digests and the public APK signing block. **Anyone with those data and the unsigned APK can reconstruct the signed APK before approval.** The script removes temporary files on exit.
+
+Open the [verification workflow](../.github/workflows/release-publish.yml) run printed by the script. It independently fetches the original artifacts, checks provenance, reconstructs the APK and verifies the signed digest and Android signatures.
+
+Before approving, check all three:
+
+- [ ] The `verify` job passed on the expected commit and `publish` is waiting for review.
+- [ ] The summary matches the local commit, both APK digests and the signing certificate fingerprint.
+- [ ] The `verified-…` archive matches the summary's archive ID and SHA-256. Review the [files](verification.md#release-files-explained), release notes and linked source. The archive expires after **seven days**.
+
+### 5. Approve and verify publication
+
+Explicitly approve the `release` deployment in GitHub. This authorizes publication. The protected job rechecks the run, tag, artifacts and repository settings, creates a fresh draft and verifies every upload. It rechecks the settings and draft, publishes that draft, then checks immutability and asset digests.
+
+Run the [public release checks](verification.md#verify-a-release-and-its-build-provenance) from an independent environment. Compare the published APK digest with the one saved at signing. The release description remains editable, so `release-notes.md` preserves the approved text as an immutable asset.
 
 ## If a check fails
 

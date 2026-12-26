@@ -35,46 +35,58 @@ jobs:
             --redact=100 --ignore-gitleaks-allow --max-decode-depth 2 --max-archive-depth 2 \
             --log-opts='--full-history --root -m HEAD' "$GITHUB_WORKSPACE"
 
-  verify:
+  build:
+    name: verify (build)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [build, device]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - &java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17.0.21+1.2' # Temurin 17.0.21.1+2
-      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - &android
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           cmdline-tools-version: '17093898' # 24.0
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
-      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - &gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           validate-wrappers: true
-          cache-read-only: ${{ github.event_name != 'push' || matrix.suite != 'build' }}
-      - name: Require dependency checks before building
+          cache-read-only: ${{ github.event_name != 'push' || github.job != 'build' }}
+      - &checks
+        name: Require dependency checks before building
         run: |
           test -s gradle/verification-metadata.xml
           test -s app/gradle.lockfile
           grep -Fx 'Pkg.Revision=2' "$ANDROID_HOME/platforms/android-36/source.properties"
           grep -Fx 'Pkg.Revision=37.0.3' "$ANDROID_HOME/platform-tools/source.properties"
       - name: Test release verification rules offline
-        if: matrix.suite == 'build'
         run: python3 -EsB scripts/test_release.py
       - name: Build app and instrumentation APKs, run unit tests and lint
-        if: matrix.suite == 'build'
-        run: ./gradlew --dependency-verification=strict :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
+        run: ./gradlew --build-cache --dependency-verification=strict :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --rerun :app:lintDebug
+
+  instrumentation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - *checkout
+      - *java
+      - *android
+      - *gradle
+      - *checks
       - name: Allow the runner user to accelerate the emulator
-        if: matrix.suite == 'device'
         run: sudo setfacl -m "u:$(id -u):rw" /dev/kvm
       - name: Run instrumentation with gesture navigation and animations
-        if: matrix.suite == 'device'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 36
@@ -94,4 +106,16 @@ jobs:
             adb shell settings put global animator_duration_scale 1.0
             test "$(adb shell settings get secure navigation_mode)" = 2
             test "$(adb shell settings get global animator_duration_scale)" = 1.0
-            ./gradlew --dependency-verification=strict :app:connectedDebugAndroidTest
+            sh scripts/run-device-shard.sh ${{ strategy.job-total }} ${{ matrix.shard }}
+      - name: Require a test report from this shard
+        run: grep -q '<testcase ' app/build/outputs/androidTest-results/connected/debug/TEST-*.xml
+
+  device:
+    name: verify (device)
+    needs: instrumentation
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every instrumentation shard to pass
+        run: test "${{ needs.instrumentation.result }}" = success
