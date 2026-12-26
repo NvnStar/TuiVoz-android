@@ -1,16 +1,21 @@
 package vn.tuivoz.app
 
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import vn.tuivoz.app.data.filters.FilterCondition
 import vn.tuivoz.app.data.filters.FilterRule
 import org.junit.Assert.*
@@ -23,7 +28,9 @@ import vn.tuivoz.app.ui.screens.*
 import vn.tuivoz.app.ui.theme.TuiVozTheme
 
 class ThreadReplyFlowTest {
-    @get:Rule val compose = createComposeRule()
+    // Resume reader and composer effects on the UI test clock after asynchronous replies.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = StandardTestDispatcher())
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TuiVozApplication
     private val viewer = 7272001L
     private val destination = "982741"
@@ -219,6 +226,13 @@ class ThreadReplyFlowTest {
         compose.onNodeWithText("Trả lời").performClick()
         await("2 trích dẫn")
         compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("Đồng ý")
+        // With the keyboard open, the focused editor can scroll back during performScrollTo.
+        val window = compose.activity.window
+        val ime = WindowInsetsCompat.Type.ime()
+        compose.runOnIdle { WindowCompat.getInsetsController(window, window.decorView).hide(ime) }
+        compose.waitUntil("Keyboard dismissed before scrolling to quotes", 5_000) {
+            compose.runOnIdle { ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime) == false }
+        }
         compose.onNodeWithText("Xem tất cả trích dẫn").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Bỏ trích dẫn của Lan, số 1").performScrollTo().performClick()
         assertFalse(fixture.requests.contains(posts))
@@ -257,6 +271,7 @@ class ThreadReplyFlowTest {
         await("Đã gửi trả lời")
         compose.onNodeWithText("Đã xuất hiện").assertIsDisplayed()
         assertEquals(1, fixture.requests.count { it == "$posts/103" })
+        assertTrue(fixture.requests.any { it.startsWith("/api/v1/threads/$destination?") && "page=2" in it })
         assertEquals(1, fixture.requests.count { it == posts })
     }
 
