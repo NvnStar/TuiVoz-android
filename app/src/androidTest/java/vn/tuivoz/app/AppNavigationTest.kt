@@ -22,6 +22,7 @@ import org.junit.Test
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -1776,27 +1777,32 @@ class AppNavigationTest {
         } finally { runBlocking { app.preferences.update { it.copy(settings = it.settings.copy(motion = original)) } } }
     }
     @Test fun switchesTabsAndReturnsFromSettings() {
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        fun shell(command: String): String =
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
-                .bufferedReader().use { it.readText() }
-        fun keyboardVisible() = shell("dumpsys input_method").contains("mInputShown=true")
         compose.onNodeWithContentDescription("Tìm kiếm").performClick()
-        compose.onNodeWithText("Từ khóa").assertIsDisplayed()
-        if (keyboardVisible()) {
-            shell("input keyevent KEYCODE_BACK")
-            compose.waitUntil(5000) { !keyboardVisible() }
+        compose.onNodeWithText("Từ khóa").assertIsDisplayed().performClick()
+        val forums = compose.onNodeWithContentDescription("Diễn đàn")
+        val window = compose.activity.window
+        val ime = WindowInsetsCompat.Type.ime()
+        fun keyboardVisible() = compose.runOnIdle {
+            ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime)
         }
-        compose.waitUntil(5000) {
-            compose.onAllNodesWithContentDescription("Diễn đàn").fetchSemanticsNodes().isNotEmpty()
+        // Search autofocus can show the keyboard after the field and tab first appear.
+        compose.waitUntil("Search keyboard hides the forum tab", 5_000) {
+            keyboardVisible() == true && !forums.isDisplayed()
         }
-        compose.onNodeWithContentDescription("Diễn đàn").performClick()
-        compose.onNodeWithContentDescription("Cài đặt").performClick()
+        compose.runOnIdle { WindowCompat.getInsetsController(window, window.decorView).hide(ime) }
+        compose.waitUntil("Forum tab returns after keyboard dismissal", 5_000) {
+            keyboardVisible() == false && forums.isDisplayed()
+        }
+        forums.performClick()
+        val settings = compose.onNodeWithContentDescription("Cài đặt")
+        compose.waitUntil("Forum settings visible after leaving Search", 5_000) { settings.isDisplayed() }
+        settings.performClick()
         compose.onNodeWithText("Hiển thị").performClick()
         compose.onNodeWithText("Ẩn thanh trạng thái").performScrollTo().assertIsDisplayed()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("Hiển thị").assertIsDisplayed()
-        if (android.os.Build.VERSION.SDK_INT >= 36 && shell("settings get secure navigation_mode").trim() == "2") {
+        if (android.os.Build.VERSION.SDK_INT >= 36 &&
+            android.provider.Settings.Secure.getInt(endpoint.app.contentResolver, "navigation_mode", 0) == 2) {
             val metrics = compose.activity.resources.displayMetrics
             systemBackGesture(metrics.widthPixels, metrics.heightPixels, right = false, commit = false)
             compose.onNodeWithText("Hiển thị").assertIsDisplayed()
