@@ -47,13 +47,10 @@ adb devices
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-For a CI failure, open the failed `instrumentation` job for the test log. To reproduce one shard, set `shardIndex` to its job number (`0` or `1`):
+For a CI failure, open the failed `instrumentation` job. If it timed out, look for a `started:` line without a matching `finished:` line. To reproduce the shard with the same test-name trace, pass the shard count and job number (`0` or `1`):
 
 ```sh
-./gradlew --build-cache --dependency-verification=strict \
-  -Pandroid.testInstrumentationRunnerArguments.numShards=2 \
-  -Pandroid.testInstrumentationRunnerArguments.shardIndex=0 \
-  :app:connectedDebugAndroidTest --rerun
+sh scripts/run-device-shard.sh 2 0
 ```
 
 The Compose suite lives in [app/src/androidTest](../app/src/androidTest/java/vn/tuivoz/app/). `ForumReadFixture` in `ForumExperienceTest.kt` wraps raw fixture data in a v1 envelope. For cache tests, attach a Room-backed read cache explicitly as in `MotionAndLoadingTest.kt`. Use synthetic identities, responses and media. Keep personal data out of fixtures, reports and screen captures.

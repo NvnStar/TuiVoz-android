@@ -106,7 +106,7 @@ jobs:
             adb shell settings put global animator_duration_scale 1.0
             test "$(adb shell settings get secure navigation_mode)" = 2
             test "$(adb shell settings get global animator_duration_scale)" = 1.0
-            ./gradlew --build-cache --dependency-verification=strict -Pandroid.testInstrumentationRunnerArguments.numShards=${{ strategy.job-total }} -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.shard }} :app:connectedDebugAndroidTest --rerun
+            sh scripts/run-device-shard.sh ${{ strategy.job-total }} ${{ matrix.shard }}
       - name: Require a test report from this shard
         run: grep -q '<testcase ' app/build/outputs/androidTest-results/connected/debug/TEST-*.xml
 

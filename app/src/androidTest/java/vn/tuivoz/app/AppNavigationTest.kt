@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.InputDevice
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -206,19 +207,24 @@ class AdaptiveNavigationTest {
         assertTrue(skip.getUnclippedBoundsInRoot().bottom <= picker.getUnclippedBoundsInRoot().top)
         picker.performClick()
         compose.onNodeWithContentDescription("Trang đầu").assertIsDisplayed()
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        fun shell(command: String): String =
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
-                .bufferedReader().use { it.readText() }
-        fun keyboardVisible() = shell("dumpsys input_method").contains("mInputShown=true")
-        compose.onNodeWithText("Trang 1–474").performTouchInput { click() }
+        // The second picker owns a new dialog window. It can be drawn before it has input focus.
+        val field = compose.onNode(hasSetTextAction() and hasText("Trang 1–474"))
+        val dialog = (field.fetchSemanticsNode().root as ViewRootForTest).view
+        fun keyboardVisible() = compose.runOnIdle {
+            ViewCompat.getRootWindowInsets(dialog)?.isVisible(WindowInsetsCompat.Type.ime())
+        }
+        compose.waitUntil("Page picker has window focus", 5_000) { compose.runOnIdle { dialog.hasWindowFocus() } }
+        field.assertIsDisplayed().performTouchInput { click() }.assertIsFocused()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
         // Android gives the IME the first Back while the page entry has the keyboard open.
-        compose.waitUntil(5000) { keyboardVisible() }
-        shell("input keyevent KEYCODE_BACK")
-        compose.waitUntil(3000) { !keyboardVisible() }
+        compose.waitUntil("Page entry keyboard opens", 5_000) { keyboardVisible() == true }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil("First Back hides the keyboard", 3_000) { keyboardVisible() == false }
         compose.onNodeWithContentDescription("Trang đầu").assertIsDisplayed()
-        shell("input keyevent KEYCODE_BACK")
-        compose.waitUntil(3000) { compose.onAllNodesWithContentDescription("Trang đầu").fetchSemanticsNodes().isEmpty() }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil("Second Back closes the page picker", 3_000) {
+            compose.onAllNodesWithContentDescription("Trang đầu").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test fun arrowPositionPersistsAcrossThreadsAndServers() {

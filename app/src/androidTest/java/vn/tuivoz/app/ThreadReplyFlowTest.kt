@@ -216,6 +216,29 @@ class ThreadReplyFlowTest {
         }
     }
 
+    // The focused editor can scroll back indefinitely during performScrollTo, including after a rejected send.
+    private fun clickComposerControl(target: SemanticsMatcher, description: String) {
+        val window = compose.activity.window
+        val ime = WindowInsetsCompat.Type.ime()
+        val form = compose.onNode(hasScrollAction() and hasAnyDescendant(target))
+        val control = compose.onNode(target)
+        compose.waitUntil(description, 5_000) {
+            val hidden = compose.runOnIdle {
+                if (ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime) == false) true else {
+                    WindowCompat.getInsetsController(window, window.decorView).hide(ime)
+                    false
+                }
+            }
+            if (!hidden) return@waitUntil false
+            if (!control.isDisplayed()) {
+                val offset = form.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+                if (offset > 0) form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -offset) }
+            }
+            control.isDisplayed()
+        }
+        control.assertIsEnabled().performClick()
+    }
+
     @Test fun collectAcrossPagesRemoveOneAndPublishOnce() = journey(200) { fixture ->
         await("Trích dẫn")
         compose.onNodeWithText("Trích dẫn").performTouchInput { click() }
@@ -228,27 +251,8 @@ class ThreadReplyFlowTest {
         compose.onNodeWithText("Trả lời").performClick()
         await("2 trích dẫn")
         compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("Đồng ý")
-        // With the keyboard open, the focused editor can scroll back during performScrollTo.
-        val window = compose.activity.window
-        val ime = WindowInsetsCompat.Type.ime()
-        compose.runOnIdle { WindowCompat.getInsetsController(window, window.decorView).hide(ime) }
-        compose.waitUntil("Keyboard dismissed before scrolling to quotes", 5_000) {
-            compose.runOnIdle { ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime) == false }
-        }
-        // Both controls are at the top of the form. Bound scrolling even if the IME reopens.
-        val form = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("2 trích dẫn")))
-        fun clickQuoteControl(control: SemanticsNodeInteraction, description: String) {
-            compose.waitUntil(description, 5_000) {
-                if (!control.isDisplayed()) {
-                    val offset = form.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
-                    if (offset > 0) form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -offset) }
-                }
-                control.isDisplayed()
-            }
-            control.performClick()
-        }
-        clickQuoteControl(compose.onNodeWithText("Xem tất cả trích dẫn"), "Show all quotes visible")
-        clickQuoteControl(compose.onNodeWithContentDescription("Bỏ trích dẫn của Lan, số 1"), "Remove first quote visible")
+        clickComposerControl(hasText("Xem tất cả trích dẫn"), "Show all quotes visible")
+        clickComposerControl(hasContentDescription("Bỏ trích dẫn của Lan, số 1"), "Remove first quote visible")
         assertFalse(fixture.requests.contains(posts))
         compose.onNodeWithText("Gửi trả lời").assertIsDisplayed().performTouchInput { doubleClick() }
         await("Đã gửi trả lời")
@@ -276,7 +280,7 @@ class ThreadReplyFlowTest {
         compose.waitUntil(5000) { compose.onAllNodes(hasSetTextAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Giữ lại").assertExists()
         assertEquals(1, fixture.requests.count { it == posts })
-        compose.onNodeWithText("Đóng").performScrollTo().performClick()
+        clickComposerControl(hasText("Đóng"), "Close visible after rejection")
         await("Bài đầu")
     }
 
@@ -353,7 +357,7 @@ class ThreadReplyFlowTest {
         sendGeneral(fixture)
         await("Tải lại đích")
         compose.onNodeWithText("Gửi trả lời").assertIsNotEnabled()
-        compose.onNodeWithText("Đóng").performScrollTo().performClick()
+        clickComposerControl(hasText("Đóng"), "Close visible after ambiguous response")
         await("Khôi phục bản nháp")
         compose.onNodeWithText("Khôi phục bản nháp").performClick()
         await("Tải lại đích")
