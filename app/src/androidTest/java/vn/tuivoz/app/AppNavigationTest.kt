@@ -7,10 +7,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.InputDevice
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
@@ -152,6 +155,10 @@ class AdaptiveNavigationTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun readerStripKeepsSkipOutsideThePickerInNarrowPanes() {
+        // A previous Tab key can leave Android in keyboard navigation mode. In that mode
+        // the first picker focuses its editor and starts an IME transition as we dismiss it.
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.setInTouchMode(true)
         val width = mutableIntStateOf(200)
         val pages = mutableListOf<Int>()
         var replies = 0
@@ -196,6 +203,8 @@ class AdaptiveNavigationTest {
         compose.onNodeWithContentDescription("Trang sau").assertDoesNotExist()
         assertTrue(skip.getUnclippedBoundsInRoot().bottom <= picker.getUnclippedBoundsInRoot().top)
         picker.performClick()
+        val field = compose.onNode(hasSetTextAction() and hasText("Trang 1–474"))
+        field.assertIsNotFocused()
         compose.onNodeWithContentDescription("Trang sau").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf(474), pages); width.intValue = 120 }
         reply.assertIsDisplayed().performClick()
@@ -208,21 +217,28 @@ class AdaptiveNavigationTest {
         picker.performClick()
         compose.onNodeWithContentDescription("Trang đầu").assertIsDisplayed()
         // The second picker owns a new dialog window. It can be drawn before it has input focus.
-        val field = compose.onNode(hasSetTextAction() and hasText("Trang 1–474"))
         val dialog = (field.fetchSemanticsNode().root as ViewRootForTest).view
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        fun shell(command: String): String =
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
-                .bufferedReader().use { it.readText() }
-        fun keyboardVisible() = shell("dumpsys input_method").contains("mInputShown=true")
         compose.waitUntil("Page picker has window focus", 5_000) { compose.runOnIdle { dialog.hasWindowFocus() } }
-        field.assertIsDisplayed().performTouchInput { click() }.assertIsFocused()
-        // Android gives the IME the first Back while the page entry has the keyboard open.
-        compose.waitUntil("Page entry keyboard opens", 5_000) { keyboardVisible() == true }
-        shell("input keyevent KEYCODE_BACK")
-        compose.waitUntil("First Back hides the keyboard", 3_000) { keyboardVisible() == false }
-        compose.onNodeWithContentDescription("Trang đầu").assertIsDisplayed()
-        shell("input keyevent KEYCODE_BACK")
+        val automation = instrumentation.uiAutomation
+        val info = automation.serviceInfo
+        val flagsBefore = info.flags
+        fun keyboardVisible() = automation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        fun pressBack() {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_BACK"))
+                .use { it.readBytes() }
+        }
+        try {
+            // On a fresh emulator the IME can take several seconds to draw after the show request.
+            automation.serviceInfo = info.apply { flags = flagsBefore or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+            field.assertIsDisplayed().assertIsNotFocused().performTouchInput { click() }.assertIsFocused()
+            compose.waitUntil("Page entry keyboard opens", 15_000) { keyboardVisible() }
+            pressBack()
+            compose.waitUntil("First Back hides the keyboard", 5_000) { !keyboardVisible() }
+            compose.onNodeWithContentDescription("Trang đầu").assertIsDisplayed()
+        } finally {
+            automation.serviceInfo = info.apply { flags = flagsBefore }
+        }
+        pressBack()
         compose.waitUntil("Second Back closes the page picker", 3_000) {
             compose.onAllNodesWithContentDescription("Trang đầu").fetchSemanticsNodes().isEmpty()
         }
@@ -751,7 +767,11 @@ class AdaptiveNavigationTest {
         val page = mutableIntStateOf(2)
         compose.setContent { ThreadPager(page.intValue, 474, false, onPage = { page.intValue = it }) }
         compose.onNodeWithContentDescription("Đến trang, Trang 2 trên 474").performClick()
-        compose.onNodeWithText("Trang 1–474").performTextReplacement("475")
+        // Set page text without focusing the field so the IME cannot move the picker
+        // while its validation message is asserted.
+        compose.onNodeWithText("Trang 1–474").performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString("475"))
+        }
         compose.onNodeWithText("Mở").performClick()
         compose.onNodeWithText("Nhập số từ 1 đến 474.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Trang cuối").performClick()
@@ -1531,11 +1551,10 @@ class AppNavigationTest {
             val close = compose.onNodeWithContentDescription("Đóng tìm trong chủ đề")
             close.assertExists()
             fun keyBack() = endpoint.instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            if (imeVisible.get()) {
-                keyBack()
-                compose.waitUntil(5000) { !imeVisible.get() }
-                close.assertExists()
-            }
+            compose.waitUntil("Thread find keyboard opens", 15_000) { imeVisible.get() }
+            keyBack()
+            compose.waitUntil("First Back hides the keyboard", 5_000) { !imeVisible.get() }
+            close.assertExists()
             skip.assertDoesNotExist()
             close.performTouchInput { click() }
             compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("Đóng tìm trong chủ đề").fetchSemanticsNodes().isEmpty() }
@@ -1796,7 +1815,8 @@ class AppNavigationTest {
             ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime)
         }
         // Search autofocus can show the keyboard after the field and tab first appear.
-        compose.waitUntil("Search keyboard hides the forum tab", 5_000) {
+        // A cold emulator can need several seconds to display the IME.
+        compose.waitUntil("Search keyboard hides the forum tab", 15_000) {
             keyboardVisible() == true && !forums.isDisplayed()
         }
         compose.runOnIdle { WindowCompat.getInsetsController(window, window.decorView).hide(ime) }
