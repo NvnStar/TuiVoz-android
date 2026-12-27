@@ -38,7 +38,7 @@ private fun Modifier.foreground(preview: BackPreview, motion: ForumMotion, rtl: 
     val fraction = backCurve.transform(preview.progress.coerceIn(0f, 1f))
     if (motion.standard) {
         translationX = fraction * size.width * if (rtl) -1 else 1
-        scaleX = 1f - fraction * .06f
+        scaleX = 1f - fraction * (1f - vn.tuivoz.app.ui.theme.POP_SCALE)
         scaleY = scaleX
     } else if (motion.enabled) alpha = 1f - fraction
 }
@@ -55,11 +55,13 @@ internal fun rememberBackPreview(owner: Any?, enabled: Boolean, eligible: Boolea
     }
     fun settle(complete: Boolean) {
         if (!state.valid) return
+        state.settlement?.cancel()
         state.committing = complete
         state.settlement = scope.launch {
             val target = if (complete) 1f else 0f
-            if (state.showing && motion.enabled) {
-                animate(state.progress, target, animationSpec = tween(if (complete) 120 else 140,
+            val ms = motion.settlementMillis(complete, state.progress)
+            if (state.showing && motion.enabled && ms > 0) {
+                animate(state.progress, target, animationSpec = tween(ms,
                     easing = androidx.compose.animation.core.LinearEasing)) { value, _ -> state.progress = value }
             }
             if (state.valid && complete) {
@@ -71,6 +73,7 @@ internal fun rememberBackPreview(owner: Any?, enabled: Boolean, eligible: Boolea
             state.showing = false
             state.progress = 0f
             state.committing = false
+            state.settlement = null
         }
     }
     PredictiveBackHandler(enabled = enabled) { events ->

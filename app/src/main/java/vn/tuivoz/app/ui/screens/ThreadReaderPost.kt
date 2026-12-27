@@ -1,7 +1,7 @@
 package vn.tuivoz.app.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -48,6 +48,7 @@ import vn.tuivoz.app.data.api.TuiVozRepository
 import vn.tuivoz.app.endpointSessions
 import vn.tuivoz.app.ui.LocalEntryActive
 import vn.tuivoz.app.ui.components.ActionDivider
+import vn.tuivoz.app.ui.components.ForumIconButton
 import vn.tuivoz.app.ui.components.ActionMenuItem
 import vn.tuivoz.app.ui.components.LocalReactionState
 import vn.tuivoz.app.ui.components.PostSnapshotShare
@@ -60,6 +61,7 @@ import vn.tuivoz.app.ui.theme.LocalForumPalette
 import vn.tuivoz.app.ui.theme.PRESS_MS
 import vn.tuivoz.app.ui.theme.entranceCurve
 import vn.tuivoz.app.ui.theme.glyphSpring
+import vn.tuivoz.app.ui.theme.pressGlyph
 
 internal class ReaderPostActionState {
     val uncertainActions = mutableStateMapOf<String, Boolean>()
@@ -235,7 +237,7 @@ private fun Modifier.reactionSemantics(title: String, count: Int?, selected: Boo
                 val removed = ApiPayloadReader.text(result, "action") == "delete"
                 val next = if (removed) null else item.id
                 reactionOverrides[postId] = previous.after(next)
-                pulse(item.id, !removed)
+                if (previous.reaction != next) pulse(item.id, !removed)
                 names.invalidate(postId)
                 reactorNames = null
                 actionState.reactionNotices[postId] = if (removed) "Đã bỏ cảm xúc" else "Đã thả ${item.title.ifBlank { "cảm xúc" }}"
@@ -318,7 +320,6 @@ private fun Modifier.reactionSemantics(title: String, count: Int?, selected: Boo
                                         count?.let { append(" $it") }
                                     }
                                     val buttonModifier = Modifier.heightIn(min = 48.dp)
-                                        .then(motion.sizeSpec?.let { Modifier.animateContentSize(it) } ?: Modifier)
                                         .reactionSemantics(title, count, selected)
                                     val padding = PaddingValues(horizontal = if (compact) 6.dp else 8.dp)
                                     val glyph = Modifier.size(18.dp).successGlyph(entry.id)
@@ -389,26 +390,26 @@ private fun Modifier.reactionSemantics(title: String, count: Int?, selected: Boo
                                     animationSpec = motion.effectSpec(),
                                     label = "bookmarkTint"
                                 )
+                                val bookmarkInteractions = remember { MutableInteractionSource() }
                                 IconButton(
                                     onClick = ::toggleBookmark,
                                     enabled = enabled && !busy && !detailLoading && !isUncertain("bookmark"),
+                                    interactionSource = bookmarkInteractions,
                                     modifier = Modifier.size(48.dp).semantics {
                                         contentDescription = if (bookmarked) "Bỏ lưu" else "Lưu bài"
                                         stateDescription = if (bookmarked) "Đã lưu" else "Chưa lưu"
                                     }
                                 ) {
                                     Icon(if (bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                        contentDescription = null, modifier = Modifier.successGlyph(null),
+                                        contentDescription = null,
+                                        modifier = Modifier.successGlyph(null).pressGlyph(bookmarkInteractions),
                                         tint = if (motion.enabled) bookmarkAnimated else bookmarkTarget)
                                 }
                             }
                             Box {
                                 var showOverflow by remember(postId) { mutableStateOf(false) }
-                                IconButton(
-                                    onClick = { showOverflow = true },
-                                    enabled = enabled,
-                                    modifier = Modifier.size(48.dp).semantics { contentDescription = "Thao tác khác của bài viết" }
-                                ) { Icon(Icons.Default.MoreVert, contentDescription = null) }
+                                ForumIconButton("Thao tác khác của bài viết", Icons.Default.MoreVert,
+                                    enabled = enabled, onClick = { showOverflow = true })
                                 DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
                                     if (settings.reactorNames) ActionMenuItem(Icons.Default.People, "Người thả cảm xúc",
                                         enabled = enabled && !reactorNamesLoading && !isReactionBusy()) {

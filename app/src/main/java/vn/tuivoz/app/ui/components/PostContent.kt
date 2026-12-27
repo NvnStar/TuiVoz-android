@@ -674,11 +674,12 @@ private fun CollapsibleQuoteBody(
 @Composable
 private fun Modifier.disclosureMotion(open: Boolean): Modifier {
     val spec = LocalForumMotion.current.sizeSpec ?: return this
-    var settled by remember { mutableStateOf(open) }
-    // Keep the measuring node mounted, but snap unrelated media remeasurements.
-    return animateContentSize(if (settled == open) androidx.compose.animation.core.snap() else spec) { _, _ ->
-        settled = open
-    }
+    // Only the measure following a toggle starts a transition. A reversal has its
+    // own target even when it returns to the previously settled state.
+    var previous by remember { mutableStateOf(open) }
+    val changed = previous != open
+    SideEffect { previous = open }
+    return animateContentSize(if (changed) spec else androidx.compose.animation.core.snap())
 }
 
 @Composable
@@ -747,7 +748,8 @@ private fun QuoteBlock(node: BBNode.Element) {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             val motion = LocalForumMotion.current
             val accent = if (expanded) palette.accent else palette.link
-            val animatedAccent by androidx.compose.animation.animateColorAsState(accent, motion.effectSpec(), label = "Quote")
+            val animatedAccent by androidx.compose.animation.animateColorAsState(accent,
+                motion.effectSpec(if (expanded) 140 else 100), label = "Quote")
             Box(Modifier.width(3.dp).fillMaxHeight().background(if (motion.enabled) animatedAccent else accent))
             Column(Modifier.weight(1f).disclosureMotion(expanded)) {
                 DisableSelection { Box(sourceModifier.padding(horizontal = 10.dp, vertical = if (actionableSource) 0.dp else 6.dp),

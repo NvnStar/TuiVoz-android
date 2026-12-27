@@ -3,6 +3,7 @@ package vn.tuivoz.app.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import vn.tuivoz.app.ui.theme.pressGlyph
 
 internal data class ImageTransform(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
     fun change(view: Size, image: Size, zoom: Float, center: Offset = Offset.Zero, drag: Offset = Offset.Zero): ImageTransform {
@@ -60,12 +62,18 @@ internal data class ImageTransform(val scale: Float = 1f, val offset: Offset = O
                     scaleX = transform.scale; scaleY = transform.scale
                     translationX = transform.offset.x; translationY = transform.offset.y
                 })
+            @Composable fun ViewerButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+                val interactions = remember { MutableInteractionSource() }
+                IconButton(onClick, interactionSource = interactions) {
+                    Icon(icon, label, tint = Color.White, modifier = Modifier.pressGlyph(interactions))
+                }
+            }
             Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().background(Color.Black.copy(alpha = .7f))) {
-                if (save != null) IconButton(onClick = save) { Icon(Icons.Default.Download, "Lưu ảnh…", tint = Color.White) }
-                IconButton(onClick = { change(.5f) }) { Icon(Icons.Default.Remove, "Thu nhỏ", tint = Color.White) }
-                IconButton(onClick = { transform = ImageTransform() }) { Icon(Icons.Default.Refresh, "Đặt lại", tint = Color.White) }
-                IconButton(onClick = { change(2f) }) { Icon(Icons.Default.Add, "Phóng to", tint = Color.White) }
-                IconButton(onClick = close) { Icon(Icons.Default.Close, "Đóng", tint = Color.White) }
+                if (save != null) ViewerButton("Lưu ảnh…", Icons.Default.Download, save)
+                ViewerButton("Thu nhỏ", Icons.Default.Remove) { change(.5f) }
+                ViewerButton("Đặt lại", Icons.Default.Refresh) { transform = ImageTransform() }
+                ViewerButton("Phóng to", Icons.Default.Add) { change(2f) }
+                ViewerButton("Đóng", Icons.Default.Close, close)
             }
             if (save != null && saveError != null) Text(saveError, color = Color.White,
                 modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().background(Color.Black))

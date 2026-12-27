@@ -47,6 +47,9 @@ internal val backCurve = CubicBezierEasing(.25f, .25f, .35f, 1f)
 internal val glyphSpring = spring<Float>(dampingRatio = .72f, stiffness = 700f)
 internal const val PRESS_MS = 80
 internal const val DISCLOSURE_MS = 200
+internal const val POP_SCALE = .97f
+internal const val ROOT_DURATION_MS = 200
+internal val rootTravel = 20.dp
 
 internal enum class ForumMotion {
     Standard, Minimal, Off;
@@ -68,12 +71,27 @@ internal enum class ForumMotion {
             Off -> 0
         }
 
+    fun selectionDurationMillis(standardMillis: Int): Int = when (this) {
+        Standard -> standardMillis
+        Minimal -> 80
+        Off -> 0
+    }
+
+    fun settlementMillis(complete: Boolean, progress: Float): Int {
+        if (this == Off) return 0
+        val fraction = progress.coerceIn(0f, 1f)
+        val maximum = if (this == Minimal) 80 else if (complete) 120 else 140
+        return kotlin.math.round(maximum * (if (complete) 1f - fraction else fraction)).toInt()
+    }
+
     val quickDurationMillis: Int
         get() = when (this) {
             Standard -> 140
             Minimal -> 80
             Off -> 0
         }
+
+    fun progressSpec(visible: Boolean): FiniteAnimationSpec<Float> = effectSpec(if (visible) 140 else 100)
 
     val sizeSpec: FiniteAnimationSpec<IntSize>?
         get() = when (this) {
@@ -91,7 +109,7 @@ internal enum class ForumMotion {
         return scope.slideIntoContainer(
             if (vertical) AnimatedContentTransitionScope.SlideDirection.Up else AnimatedContentTransitionScope.SlideDirection.Start,
             tween(ms, easing = entranceCurve)
-        ) + scaleIn(tween(ms, easing = entranceCurve), initialScale = .96f)
+        ) + scaleIn(tween(ms, easing = entranceCurve), initialScale = .98f)
     }
 
     @OptIn(androidx.compose.animation.ExperimentalAnimationApi::class)
@@ -103,7 +121,7 @@ internal enum class ForumMotion {
         return scope.slideOutOfContainer(
             if (vertical) AnimatedContentTransitionScope.SlideDirection.Down else AnimatedContentTransitionScope.SlideDirection.End,
             tween(ms, easing = backCurve)
-        ) + scaleOut(tween(ms, easing = backCurve), targetScale = .94f)
+        ) + scaleOut(tween(ms, easing = backCurve), targetScale = POP_SCALE)
     }
 
 }
@@ -118,11 +136,27 @@ internal fun motionSelectionColor(target: Color): Color {
 
 @Composable
 internal fun Modifier.pressGlyph(source: MutableInteractionSource): Modifier {
-    if (!LocalForumMotion.current.standard) return this
+    val motion = LocalForumMotion.current
+    if (!motion.standard) return this
     val down by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (down) .9f else 1f,
         if (down) tween(PRESS_MS, easing = entranceCurve) else glyphSpring, label = "Glyph press")
     return graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/** Shared fixed-slot checkmark; initial composition binds to the current selection. */
+@Composable
+internal fun Modifier.checkmarkMotion(selected: Boolean): Modifier {
+    val motion = LocalForumMotion.current
+    val target = if (selected) 1f else 0f
+    val progress = if (motion.enabled) animateFloatAsState(target,
+        motion.progressSpec(selected), label = "Checkmark") else null
+    return graphicsLayer {
+        val amount = progress?.value ?: target
+        val scale = if (motion.standard) .8f + .2f * amount else 1f
+        scaleX = scale; scaleY = scale
+        alpha = amount
+    }
 }
 
 internal fun effectiveForumMotion(preference: String?, systemOff: Boolean): ForumMotion = when {
@@ -165,8 +199,8 @@ internal class PageMotionState {
     }
 
     fun select(from: Int, target: Int) {
-        commit(from)
-        request(target)
+        if (committed == null) commit(from)
+        pending = if (target == committed || target == from) null else PageMotionIntent(target, target.compareTo(from))
     }
 
     fun intentFor(page: Int): PageMotionIntent? = pending?.takeIf { it.target == page }
@@ -189,13 +223,13 @@ internal fun Modifier.pageChangeMotion(state: PageMotionState, page: Int, ready:
     val intent = remember(state, page, choice, ready) { if (ready) tab ?: state.intentFor(page) else null }
     SideEffect { if (ready) { state.commit(page); selection?.commit(choice) } }
     val motion = LocalForumMotion.current
-    val distance = with(LocalDensity.current) { (if (tab == null) 24.dp else 16.dp).toPx() }
+    val distance = with(LocalDensity.current) { (if (tab == null) 16.dp else 12.dp).toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     return changeFeedback(intent, intent?.offset(distance, rtl) ?: 0f, motion.contentDurationMillis)
 }
 
 @Composable
-internal fun Modifier.detailChangeMotion(selection: Any?, distance: Dp = 16.dp, direction: Int = 1,
+internal fun Modifier.detailChangeMotion(selection: Any?, distance: Dp = 12.dp, direction: Int = 1,
     duration: Int = 180): Modifier {
     var previous by remember { mutableStateOf(selection) }
     val changed = remember(selection) { previous != selection }
@@ -209,17 +243,42 @@ internal fun Modifier.detailChangeMotion(selection: Any?, distance: Dp = 16.dp, 
 @Composable
 private fun Modifier.changeFeedback(intent: Any?, distance: Float, standardMillis: Int): Modifier {
     val motion = LocalForumMotion.current
-    val progress = remember(intent) { Animatable(if (intent == null || !motion.enabled) 1f else 0f) }
+    val offset = remember { Animatable(0f) }
+    val opacity = remember { Animatable(1f) }
+    var active by remember { mutableStateOf(false) }
+    var lastMotion by remember { mutableStateOf(motion) }
     LaunchedEffect(intent, motion) {
-        if (!motion.enabled) progress.snapTo(1f)
-        else if (progress.value < 1f) {
-            progress.animateTo(1f, if (motion.standard) tween(standardMillis, easing = entranceCurve) else motion.effectSpec())
+        if (lastMotion != motion) {
+            lastMotion = motion
+            active = false
+            offset.snapTo(0f)
+            opacity.snapTo(1f)
+            return@LaunchedEffect
         }
+        if (intent == null || !motion.enabled) {
+            active = false
+            offset.snapTo(0f)
+            opacity.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val wasActive = active
+        active = true
+        if (motion.standard) {
+            val from = if (wasActive) offset.value else distance
+            if (from != 0f) {
+                offset.snapTo(from)
+                offset.animateTo(0f, tween(motion.selectionDurationMillis(standardMillis), easing = entranceCurve))
+            }
+        } else {
+            val from = if (wasActive) opacity.value else .85f
+            opacity.snapTo(from)
+            opacity.animateTo(1f, motion.progressSpec(true))
+        }
+        active = false
     }
-    if (intent == null || !motion.enabled) return this
+    if (!motion.enabled) return this
     return graphicsLayer {
-        val fraction = progress.value
-        translationX = if (motion.standard) distance * (1f - fraction) else 0f
-        alpha = if (motion.standard) 1f else .85f + .15f * fraction
+        translationX = if (motion.standard) offset.value else 0f
+        alpha = if (motion.standard) 1f else opacity.value
     }
 }

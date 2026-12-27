@@ -4,6 +4,8 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Forum
@@ -73,6 +75,11 @@ class ExpressiveMotionTest {
             assertEquals(Color.Blue, pixel())
             drag()
             assertEquals(Color.Red, pixel())
+            compose.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            compose.mainClock.advanceTimeBy(32)
+            drag()
+            assertEquals(Color.Red, pixel())
+            assertEquals(0, commits)
             compose.runOnIdle { dispatcher.dispatchOnBackCancelled() }
             compose.mainClock.advanceTimeBy(200)
             assertEquals(Color.Blue, pixel())
@@ -295,6 +302,31 @@ class ExpressiveMotionTest {
                 compose.mainClock.advanceTimeByFrame()
                 assertEquals(target, actual)
             }
+            // Only the disposable verifier opts into changing a device-wide setting.
+            if (InstrumentationRegistry.getArguments().getString("liveScale") == "true") {
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
+                val setting = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+                val original = android.provider.Settings.Global.getString(instrumentation.targetContext.contentResolver, setting)
+                require(original?.toFloatOrNull() == 1f)
+                fun setScale(value: String, expected: ForumMotion) {
+                    val command = "settings put global $setting $value"
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+                    compose.waitUntil(5000) {
+                        compose.mainClock.advanceTimeByFrame()
+                        policy == expected
+                    }
+                }
+                compose.runOnIdle { target = Color.Black }
+                compose.mainClock.advanceTimeBy(48)
+                try {
+                    setScale("0", ForumMotion.Off)
+                    assertEquals(target, actual)
+                } finally { setScale(requireNotNull(original), ForumMotion.Standard) }
+                repeat(10) {
+                    compose.mainClock.advanceTimeByFrame()
+                    assertEquals(target, actual)
+                }
+            }
         }
     }
 
@@ -427,6 +459,39 @@ class ExpressiveMotionTest {
             compose.onNodeWithText("Ẩn nội dung").performClick()
             compose.mainClock.advanceTimeByFrame()
             compose.onNodeWithText("Hidden text").assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(48)
+            compose.onNodeWithText("Hiện nội dung ẩn").performClick()
+            compose.mainClock.advanceTimeBy(48)
+            compose.onNodeWithText("Ẩn nội dung").performClick()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithText("Hidden text").assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(224)
+            assertEquals(height, disclosure.fetchSemanticsNode().size.height)
+        }
+    }
+
+    @Test fun reversingLongQuoteSettlesCollapsed() {
+        val quote = "[quote]${"Line of text\n".repeat(36)}[/quote]"
+        compose.setContent {
+            TuiVozTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.testTag("quote")) { PostContent(quote) }
+                }
+            }
+        }
+        val expand = compose.onNodeWithText("Mở rộng trích dẫn")
+        expand.assertExists()
+        controlled {
+            fun height() = compose.onNodeWithTag("quote").fetchSemanticsNode().size.height
+            val collapsed = height()
+            expand.performClick()
+            compose.mainClock.advanceTimeBy(96)
+            assertTrue(height() > collapsed)
+            // The trailing control can still be outside the animated clip.
+            compose.onNodeWithText("Thu gọn trích dẫn").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeBy(240)
+            compose.onNodeWithText("Mở rộng trích dẫn").assertExists()
+            assertEquals(collapsed, height())
         }
     }
 
@@ -491,6 +556,50 @@ class ExpressiveMotionTest {
                 if (matches(cleared[x, y], secondary)) secondaryPixels++
             }
             assertTrue("$mode expected neutral inbox icon", secondaryPixels > 0)
+        }
+    }
+
+    @Test fun replacedSelectionContinuesFromDrawnOffsetAndModeChangeBinds() {
+        var selection by mutableStateOf("A")
+        var direction by mutableIntStateOf(1)
+        var mode by mutableStateOf(ForumMotion.Standard)
+        compose.setContent {
+            CompositionLocalProvider(LocalForumMotion provides mode) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.size(80.dp)
+                        .detailChangeMotion(selection, 12.dp, direction = direction, duration = 180)
+                        .testTag("detail"))
+                }
+            }
+        }
+        fun left() = compose.onNodeWithTag("detail").getUnclippedBoundsInRoot().left.value
+        controlled {
+            val rest = left()
+            compose.runOnIdle { selection = "B"; direction = 1 }
+            compose.mainClock.advanceTimeBy(64)
+            val moving = left()
+            assertTrue("Selection should move from rest: $rest -> $moving", moving > rest)
+            compose.runOnIdle { selection = "A"; direction = -1 }
+            compose.mainClock.advanceTimeByFrame()
+            val continued = left()
+            assertTrue("Replacement must continue from the drawn offset, not flip: $moving -> $continued",
+                continued >= rest - .5f && continued <= moving + .5f)
+            compose.mainClock.advanceTimeBy(240)
+            assertEquals(rest, left(), .01f)
+            compose.runOnIdle { selection = "B"; direction = 1 }
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue(left() > rest)
+            compose.runOnIdle { mode = ForumMotion.Minimal }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(rest, left(), .01f)
+            compose.mainClock.advanceTimeBy(200)
+            assertEquals(rest, left(), .01f)
+            compose.runOnIdle { mode = ForumMotion.Standard }
+            compose.mainClock.advanceTimeBy(120)
+            assertEquals(rest, left(), .01f)
+            compose.runOnIdle { mode = ForumMotion.Off }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(rest, left(), .01f)
         }
     }
 
@@ -588,10 +697,14 @@ class ExpressiveMotionTest {
         var bookmarks = 0
         try {
             ForumReadFixture(postPaths = setOf(react, save)) { path -> when (path.substringBefore('?')) {
-                "/api/v1/threads/42" -> 200 to """{"thread":{"thread_id":42,"title":"Feedback"},"posts":[{"post_id":1,"username":"Author","message":"Body","can_bookmark":true,"is_bookmarked":false,"can_react":true,"reaction_counts":{"1":5},"visitor_reaction_id":0}],"pagination":{"last_page":1}}"""
+                "/api/v1/threads/42" -> 200 to """{"thread":{"thread_id":42,"title":"Feedback"},"posts":[{"post_id":1,"username":"Author","message":"Body","can_bookmark":true,"is_bookmarked":false,"can_react":true,"reaction_counts":{"1":9},"visitor_reaction_id":0}],"pagination":{"last_page":1}}"""
                 "/api/v1/auth/status" -> 200 to """{"loggedIn":true,"me":{"user_id":8,"username":"Reader"}}"""
                 "/api/v1/reactions" -> 200 to """{"reactions":[{"reaction_id":1,"title":"Ưng","active":true}]}"""
-                react -> if (++reactions == 1) 200 to """{"action":"add"}""" else 403 to "{}"
+                react -> when (++reactions) {
+                    1, 3 -> 200 to """{"action":"add"}"""
+                    2 -> 200 to """{"action":"delete"}"""
+                    else -> 403 to "{}"
+                }
                 save -> if (++bookmarks == 1) 200 to "{}" else 503 to "{}"
                 else -> 200 to "{}"
             } }.use { fixture ->
@@ -601,10 +714,12 @@ class ExpressiveMotionTest {
                     compose.waitUntil(5000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
                     return compose.onNodeWithContentDescription(label)
                 }
-                action("Ưng, 5, chưa thả").performClick()
-                action("Ưng, 6, đã thả").performClick()
-                compose.waitUntil(5000) { fixture.requests.count { it == react } == 2 }
-                action("Ưng, 6, đã thả").assertIsEnabled()
+                action("Ưng, 9, chưa thả").performClick()
+                action("Ưng, 10, đã thả").performClick()
+                action("Ưng, 9, chưa thả").assertHeightIsAtLeast(48.dp).performClick()
+                action("Ưng, 10, đã thả").assertHeightIsAtLeast(48.dp).performClick()
+                compose.waitUntil(5000) { fixture.requests.count { it == react } == 4 }
+                action("Ưng, 10, đã thả").assertIsEnabled()
                 val bookmark = action("Lưu bài")
                 controlled {
                     val bounds = bookmark.getUnclippedBoundsInRoot()
@@ -632,7 +747,7 @@ class ExpressiveMotionTest {
                 action("Bỏ lưu").performClick()
                 compose.waitUntil(5000) { fixture.requests.count { it == save } == 2 }
                 action("Bỏ lưu").assertIsNotEnabled()
-                assertEquals(2, fixture.requests.count { it == react })
+                assertEquals(4, fixture.requests.count { it == react })
                 assertEquals(2, fixture.requests.count { it == save })
             }
         } finally { db.close() }

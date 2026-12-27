@@ -41,6 +41,8 @@ import vn.tuivoz.app.ui.components.BBCodeRenderer
 import vn.tuivoz.app.ui.components.FeedEmptyMessage
 import vn.tuivoz.app.ui.components.FeedPageBar
 import vn.tuivoz.app.ui.components.LoadingSkeleton
+import androidx.compose.ui.Alignment
+import vn.tuivoz.app.ui.components.RetainedProgress
 import vn.tuivoz.app.ui.components.MemberAuthorLabel
 import vn.tuivoz.app.ui.components.MemberLabel
 import vn.tuivoz.app.ui.components.PostAuthorBody
@@ -451,7 +453,6 @@ private fun profileCustomFields(user: JsonObject?): List<Pair<String, String>> {
                 return@Column
             }
             val hasRows = if (tab == ProfileTab.WALL) wallPrepared.rows != null else searchPrepared.rows != null
-            if ((loading || preparing) && hasRows && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let {
                 ReadError(it, gutter = gutter) {
                     if (!loading) {
@@ -471,7 +472,8 @@ private fun profileCustomFields(user: JsonObject?): List<Pair<String, String>> {
             if (displayedNull && error == null) {
                 LoadingSkeleton(SkeletonKind.Posts, Modifier.weight(1f).padding(horizontal = gutter))
             } else if (displayedNull) Spacer(Modifier.weight(1f))
-            else LazyColumn(Modifier.weight(1f).then(bodyMotion), state = listState) {
+            else Box(Modifier.weight(1f).fillMaxWidth()) {
+              LazyColumn(Modifier.fillMaxSize().then(bodyMotion), state = listState) {
                 val visibility = if (tab == ProfileTab.WALL) wallVisibility else searchVisibility
                 val allDeleted = if (tab == ProfileTab.WALL) visibility?.allDeleted == true else searchAllDeleted
                 if (error == null && visibility?.renderableCount == 0 && !wallDenied) item("empty", contentType = "empty") {
@@ -522,6 +524,8 @@ private fun profileCustomFields(user: JsonObject?): List<Pair<String, String>> {
                         }
                     }
                 }
+            }
+              RetainedProgress((loading || preparing) && hasRows && error == null, Modifier.align(Alignment.TopCenter))
             }
             val shownPage = page
             FeedPageBar(shownPage, shownPage, lastPage, loading || preparing && error == null, gutter,
@@ -693,12 +697,12 @@ private fun ProfileAboutContent(user: JsonObject, id: Long, modifier: Modifier, 
       val gutter = if (maxWidth >= 600.dp) 16.dp else 12.dp
       Column(Modifier.fillMaxSize()) {
          error?.let { ReadError(it, gutter = gutter) { if (!loading) { loading = true; refresh++ } } }
-         if ((loading || preparing) && displayed != null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
          if (displayed == null && error == null) {
             LoadingSkeleton(SkeletonKind.Posts, Modifier.weight(1f).padding(horizontal = gutter))
         }
          else if (displayed == null) Spacer(Modifier.weight(1f))
-         else LazyColumn(Modifier.weight(1f).then(bodyMotion), state = listState) {
+         else Box(Modifier.weight(1f).fillMaxWidth()) {
+           LazyColumn(Modifier.fillMaxSize().then(bodyMotion), state = listState) {
            post?.let { parent ->
                item(key = "profile-post-parent", contentType = "profile-post-parent") {
                    Surface {
@@ -726,7 +730,9 @@ private fun ProfileAboutContent(user: JsonObject, id: Long, modifier: Modifier, 
                 }
             }
         } }
-        if (profileWrites && post?.canAct == true) TextButton(onClick = { onComment(id) }, Modifier.padding(horizontal = gutter)) { Text("Bình luận") }
+           RetainedProgress((loading || preparing) && displayed != null && error == null, Modifier.align(Alignment.TopCenter))
+         }
+         if (profileWrites && post?.canAct == true) TextButton(onClick = { onComment(id) }, Modifier.padding(horizontal = gutter)) { Text("Bình luận") }
          val shownPage = page
          FeedPageBar(shownPage, shownPage, last, loading || preparing && error == null, gutter,
              onPrevious = { if (!loading && page == shownPage && page > 1) { pageMotion.request(page - 1); loading = true; page-- } },

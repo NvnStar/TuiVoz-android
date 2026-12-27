@@ -71,6 +71,38 @@ import java.util.concurrent.atomic.AtomicLong
 class MotionAndLoadingTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun interruptedProgressKeepsAnchorAndClearsSemantics() {
+        val visible = mutableStateOf(false)
+        val mode = mutableStateOf(ForumMotion.Standard)
+        compose.setContent {
+            CompositionLocalProvider(vn.tuivoz.app.ui.theme.LocalForumMotion provides mode.value) {
+                Box(Modifier.size(120.dp)) {
+                    Box(Modifier.fillMaxSize().testTag("retained"))
+                    vn.tuivoz.app.ui.components.RetainedProgress(visible.value, Modifier.testTag("progress"))
+                }
+            }
+        }
+        val anchor = compose.onNodeWithTag("retained")
+        val bounds = anchor.getUnclippedBoundsInRoot()
+        val progress = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo)
+        compose.mainClock.autoAdvance = false
+        try {
+            for (motion in ForumMotion.entries) {
+                compose.runOnIdle { mode.value = motion }
+                compose.mainClock.advanceTimeByFrame()
+                for (show in listOf(true, false, true, false)) {
+                    compose.runOnIdle { visible.value = show }
+                    compose.mainClock.advanceTimeBy(48)
+                    assertEquals(bounds, anchor.getUnclippedBoundsInRoot())
+                    assertEquals(if (show) 1 else 0, compose.onAllNodes(progress).fetchSemanticsNodes().size)
+                }
+                compose.mainClock.advanceTimeBy(144)
+                compose.onNodeWithTag("progress").assertDoesNotExist()
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
     @Test fun rootPreviewsHomeWithoutRefetchingOrExposingPassiveActions() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TuiVozApplication
         val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
@@ -99,9 +131,6 @@ class MotionAndLoadingTest {
                     if (section == "Hộp thư") waitForText("Thông báo") else waitForText("Section fixture")
                     val source = compose.onRoot().captureToImage().toPixelMap()
                     val requests = fixture.requests.toList()
-                    // Assigned boards draw their own header inside the body, so the passive
-                    // directory starts one header higher until the shared Home bar returns.
-                    val shift = if (section == "Điểm báo") with(compose.density) { 56.dp.roundToPx() } else 0
                     fun sample(progress: Float): Int {
                         compose.runOnIdle { back.dispatchOnBackProgressed(BackEventCompat(80f, 120f, progress, 0)) }
                         compose.mainClock.advanceTimeBy(64)
@@ -110,7 +139,7 @@ class MotionAndLoadingTest {
                         var matches = 0
                         for (y in home.height / 6 until home.height * 3 / 4 step 3) {
                             for (x in 0 until home.width step 3) {
-                                val target = home[x, y + shift]
+                                val target = home[x, y]
                                 if (kotlin.math.abs(target.red - source[x,y].red) > .25f && target == frame[x,y]) matches++
                             }
                         }
@@ -173,10 +202,11 @@ class MotionAndLoadingTest {
             SideEffect { controller = nav; back = owner.onBackPressedDispatcher }
             Box(Modifier.fillMaxSize().background(Color.Green).clipToBounds().testTag("motion-frame")) {
                 NavHost(nav, "board", Modifier.fillMaxSize(),
-                    enterTransition = { motion.value.enter(this) },
+                    enterTransition = { motion.value.enter(this, vertical = targetState.destination.route == "composer") },
                     exitTransition = { motion.value.exit(this) },
                     popEnterTransition = { motion.value.enter(this, pop = true) },
-                    popExitTransition = { motion.value.exit(this, pop = true) }) {
+                    popExitTransition = { motion.value.exit(this, pop = true, vertical = initialState.destination.route == "composer") }) {
+                    composable("composer") { Box(Modifier.fillMaxSize().background(Color.Blue)) }
                     composable("board") { Box(Modifier.fillMaxSize().background(Color.Red)) }
                     composable("reader") { Box(Modifier.fillMaxSize().background(Color.Blue)) }
                 }
@@ -197,6 +227,25 @@ class MotionAndLoadingTest {
         compose.mainClock.autoAdvance = false
         try {
             assertEquals(Color.Red to Color.Red, pixels())
+            compose.runOnIdle { controller.navigate("composer") }
+            advance(128)
+            fun verticalFrame() {
+                pixels()
+                val frame = compose.onNodeWithTag("motion-frame").captureToImage().toPixelMap()
+                assertEquals(Color.Red, frame[frame.width / 2, frame.height / 16])
+                assertEquals(Color.Blue, frame[frame.width / 2, frame.height * 15 / 16])
+            }
+            verticalFrame()
+            advance(320)
+            compose.runOnIdle { startBack() }
+            compose.runOnIdle { dragBack(.5f) }
+            advance(48)
+            verticalFrame()
+            compose.runOnIdle { back.dispatchOnBackCancelled() }
+            advance(320)
+            assertEquals(Color.Blue to Color.Blue, pixels())
+            compose.runOnIdle { controller.popBackStack() }
+            advance(320)
             compose.runOnIdle { controller.navigate("reader") }
             advance(128)
             assertEquals(Color.Red to Color.Blue, pixels())

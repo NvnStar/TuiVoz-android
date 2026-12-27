@@ -340,6 +340,9 @@ class FeedPagingTest {
                 compose.onAllNodes(progress, useUnmergedTree = true).assertCountEquals(1)
                 compose.onNodeWithContentDescription("Đang tải…").assertDoesNotExist()
                 val bounds = positions()
+                compose.mainClock.advanceTimeBy(160)
+                assertEquals(bounds, positions())
+                compose.onAllNodes(progress, useUnmergedTree = true).assertCountEquals(1)
                 if (conversation) reloadDisabled = compose.onNode(hasText(reload) and isNotEnabled()).isDisplayed()
                 bounds
             } finally { release.countDown() }
@@ -413,6 +416,38 @@ class FeedPagingTest {
                 compose.onNodeWithText("Deleted reply").assertDoesNotExist()
                 assertEquals(2, fixture.requests.size)
             }
+        }
+    }
+
+    @Test fun retainedSearchProgressKeepsFormAndResultInPlace() {
+        val gate = CountDownLatch(1)
+        val page = """{"results":[{"result":{"post_id":7,"message":"Stable result"}}],"pagination":{"last_page":2}}"""
+        ForumReadFixture(searchPosts = setOf("/api/v1/search")) { path ->
+            when (path) {
+                "/api/v1/search" -> 200 to """{"search":{"search_id":81}}"""
+                "/api/v1/search/81?page=1" -> 200 to page
+                "/api/v1/search/81?page=2" -> if (gate.await(10, TimeUnit.SECONDS)) 200 to page else 504 to "{}"
+                else -> 404 to "{}"
+            }
+        }.use { fixture ->
+            compose.setContent { TuiVozTheme { SearchScreen(fixture.repository) } }
+            compose.onNodeWithText("Từ khóa").performTextInput("fixture")
+            compose.onNodeWithText("Tìm").performClick()
+            awaitText("Stable result")
+            fun anchors() = listOf("Sửa tìm kiếm", "Stable result").map {
+                compose.onNodeWithText(it).getUnclippedBoundsInRoot()
+            }
+            val before = anchors()
+            val progress = SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo)
+            try {
+                compose.onNodeWithContentDescription("Trang sau").performClick()
+                compose.waitUntil(5000) { compose.onAllNodes(progress).fetchSemanticsNodes().size == 1 }
+                assertEquals(before, anchors())
+            } finally { gate.countDown() }
+            compose.waitUntil(5000) { compose.onAllNodes(progress).fetchSemanticsNodes().isEmpty() }
+            compose.waitForIdle()
+            assertEquals(before, anchors())
+            assertEquals(3, fixture.requests.size)
         }
     }
 

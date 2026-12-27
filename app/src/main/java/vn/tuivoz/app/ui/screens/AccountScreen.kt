@@ -31,6 +31,7 @@ import vn.tuivoz.app.ui.components.AvatarImage
 import vn.tuivoz.app.ui.components.ImageDisplayOptions
 import vn.tuivoz.app.ui.components.SignInFeedback
 import vn.tuivoz.app.ui.components.LoadingSkeleton
+import vn.tuivoz.app.ui.components.RetainedProgress
 import vn.tuivoz.app.ui.components.SkeletonKind
 import vn.tuivoz.app.endpointRepository
 import vn.tuivoz.app.endpointSessions
@@ -63,11 +64,12 @@ fun AccountScreen(onSettings: () -> Unit = {}, onProfile: (Long) -> Unit = {}, o
         } finally { busy = false }
     }
     LaunchedEffect(sessions, authRevision, refresh) { perform { sessions.current() } }
+    val initialLoading = busy && status == null
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Máy chủ API: ${repository.origin.value}", style = MaterialTheme.typography.bodySmall)
         if (!repository.origin.isHttps) GuestEndpointNotice(repository.origin)
-        if (busy && status == null) LoadingSkeleton(SkeletonKind.Identity)
-        else if (busy || authBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (initialLoading) LoadingSkeleton(SkeletonKind.Identity)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         status?.let { session ->
             if (!session.verified) Text("Không thể xác minh tài khoản lúc này. Hãy thử lại; thông tin đăng nhập vẫn được giữ.", color = MaterialTheme.colorScheme.error)
@@ -114,6 +116,8 @@ fun AccountScreen(onSettings: () -> Unit = {}, onProfile: (Long) -> Unit = {}, o
                 Text("Đăng xuất tất cả", color = if (!busy && !authBusy) MaterialTheme.colorScheme.error else LocalContentColor.current)
             }
         }
+    }
+    RetainedProgress(!initialLoading && status != null && (busy || authBusy), Modifier.align(Alignment.TopCenter))
     }
 }
 

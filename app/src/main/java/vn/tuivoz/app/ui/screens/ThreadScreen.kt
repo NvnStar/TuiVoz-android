@@ -3,10 +3,6 @@ package vn.tuivoz.app.ui.screens
 
 import android.content.Intent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -76,6 +72,7 @@ import vn.tuivoz.app.ui.components.CollapsibleForumHeader
 import vn.tuivoz.app.ui.components.FeedEmptyMessage
 import vn.tuivoz.app.ui.components.ForumBarSlot
 import vn.tuivoz.app.ui.components.LoadingSkeleton
+import vn.tuivoz.app.ui.components.RetainedProgress
 import vn.tuivoz.app.ui.components.LocalOpenPost
 import vn.tuivoz.app.ui.components.LocalQuoteRow
 import vn.tuivoz.app.ui.components.LocalReactionState
@@ -99,7 +96,6 @@ import vn.tuivoz.app.ui.navigation.inactiveLayer
 import vn.tuivoz.app.ui.theme.LocalForumMotion
 import vn.tuivoz.app.ui.theme.LocalForumPalette
 import vn.tuivoz.app.ui.theme.PageMotionState
-import vn.tuivoz.app.ui.theme.entranceCurve
 import vn.tuivoz.app.ui.theme.pageChangeMotion
 
 @Composable internal fun ThreadPostList(
@@ -830,7 +826,7 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
         val motion = LocalForumMotion.current
         val endPagerTarget = if (pageReady && error == null && atEnd) 1f else 0f
         val reveal = if (motion.standard) animateFloatAsState(endPagerTarget,
-            motion.effectSpec(if (endPagerTarget == 0f) 100 else 140), label = "End pager").value.coerceIn(0f, 1f)
+            motion.progressSpec(endPagerTarget != 0f), label = "End pager").value.coerceIn(0f, 1f)
             else endPagerTarget
         // Overlay the pager over the list's existing end padding so revealing it
         // cannot change canScrollForward or displace the last post.
@@ -893,16 +889,7 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
                         }
                         if (post.id == visiblePosts.last().id) endEntry()
                     }
-                    val overlay = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                    if (motion.enabled) {
-                        val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
-                        val slide = if (motion.standard) slideInVertically(tween(140, easing = entranceCurve)) { -rise }
-                            else androidx.compose.animation.EnterTransition.None
-                        androidx.compose.animation.AnimatedVisibility(loading, overlay,
-                            enter = fadeIn(motion.effectSpec()) + slide, exit = fadeOut(motion.effectSpec(100))) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                        }
-                    } else if (loading) LinearProgressIndicator(overlay)
+                    RetainedProgress(loading, Modifier.align(Alignment.TopCenter).fillMaxWidth())
                     if (allowReply) replies.feedback?.let { feedback ->
                         Snackbar(Modifier.align(Alignment.TopCenter).semantics { liveRegion = LiveRegionMode.Polite },
                             dismissAction = { TextButton(onClick = { if (canInteract) replies.feedback = null }) { Text("Đóng") } },

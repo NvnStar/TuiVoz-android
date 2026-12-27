@@ -55,6 +55,8 @@ import vn.tuivoz.app.ui.components.FeedPageBar
 import vn.tuivoz.app.ui.components.ForumThreadRow
 import vn.tuivoz.app.ui.components.ThreadTitle
 import vn.tuivoz.app.ui.components.LoadingSkeleton
+import vn.tuivoz.app.ui.components.RetainedProgress
+import vn.tuivoz.app.ui.components.ForumIconButton
 import vn.tuivoz.app.ui.components.MemberAuthorLabel
 import vn.tuivoz.app.ui.components.MemberLabel
 import vn.tuivoz.app.ui.components.ReadError
@@ -72,6 +74,7 @@ private data class SearchRow(
 )
 
 private data class SearchPreview(val row: SearchRow, val rule: FilterRule?, val snippet: PostSnippet?)
+private data class SearchPagePreview(val page: Int, val last: Int?, val results: List<SearchPreview>, val hadRows: Boolean)
 
 @Composable
 private fun SearchExcerpt(snippet: PostSnippet) {
@@ -175,7 +178,6 @@ fun SearchScreen(
     var error by remember(repository, submission, page, retry) { mutableStateOf<String?>(null) }
     var memberError by rememberSaveable(submission) { mutableStateOf<String?>(null) }
     var expired by remember(submission, page, retry) { mutableStateOf(false) }
-    val listState = key(submission, page) { rememberLazyListState() }
     val formListState = key(submission, page) { rememberLazyListState() }
     val pageMotion = remember(repository, submission) { PageMotionState() }
     val formScroll = key(submission) { androidx.compose.foundation.rememberScrollState() }
@@ -255,7 +257,7 @@ fun SearchScreen(
             if (submission == currentSubmission && page == currentPage) loading = false
         }
     }
-    val (displayed, preparing) = key(repository, submission, page) {
+    val (prepared, preparing) = key(repository, submission, page) {
         val query = submittedKeyword
         rememberPreparedFeed(rows, backup?.filters) { current, filters ->
             withContext(Dispatchers.Default) {
@@ -278,6 +280,21 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    // Keep the outgoing results, pager and scroll position together until preparation finishes.
+    var outgoing by remember(repository, submission, backup?.filters) { mutableStateOf<SearchPagePreview?>(null) }
+    val retained = outgoing?.takeIf { (loading || preparing) && error == null }
+    if (outgoing != null && retained == null) SideEffect { outgoing = null }
+    val displayed = retained?.results ?: prepared
+    val shownPage = retained?.page ?: page
+    val listState = key(submission, shownPage) { rememberLazyListState() }
+    fun requestPage(target: Int) {
+        if (loading || (preparing && error == null) || page != shownPage || target < 1 || target > (lastPage ?: page)) return
+        outgoing = prepared?.let { SearchPagePreview(page, lastPage, it, !rows.isNullOrEmpty()) }
+        pageMotion.request(target)
+        loading = true
+        page = target
     }
 
     @Composable fun SearchFormBody(gutter: androidx.compose.ui.unit.Dp) {
@@ -324,6 +341,7 @@ fun SearchScreen(
         } else
         // Measuring a saved result anchor against a loading placeholder would clamp it
         // to the short placeholder list before the real page is available.
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = if (displayed == null) formListState else listState) {
             item("search-form") {
                 SearchFormBody(gutter)
@@ -343,9 +361,8 @@ fun SearchScreen(
                     }
                 }
             }
-            if (submitted && error == null && memberError == null && (loading || preparing)) item("search-loading") {
-                if (results == null) LoadingSkeleton(SkeletonKind.Threads, Modifier.padding(horizontal = gutter))
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (submitted && error == null && memberError == null && (loading || preparing) && results == null) item("search-loading") {
+                LoadingSkeleton(SkeletonKind.Threads, Modifier.padding(horizontal = gutter))
             }
             if (submitted && results != null) {
                 if (combined && (results.isNotEmpty() || error == null)) item("search-count") {
@@ -355,7 +372,7 @@ fun SearchScreen(
                     }
                 } else if (results.isEmpty() && error == null) item("search-count") {
                     Box(Modifier.fillMaxWidth().then(resultMotion)) {
-                        FeedEmptyMessage("Không tìm thấy kết quả.", gutter, page, allDeleted = !rows.isNullOrEmpty())
+                        FeedEmptyMessage("Không tìm thấy kết quả.", gutter, shownPage, allDeleted = retained?.hadRows ?: !rows.isNullOrEmpty())
                     }
                 }
                 items(results, key = { it.row.key }, contentType = { it.row.kind }) { (row, rule, snippet) ->
@@ -423,11 +440,12 @@ fun SearchScreen(
                 }
             }
             if (submitted && searchId != null) item("search-pagination") {
-                val shownPage = page
-                FeedPageBar(shownPage, shownPage, lastPage, loading || preparing && error == null, gutter,
-                    onPrevious = { if (!loading && page == shownPage && page > 1) { pageMotion.request(page - 1); loading = true; page-- } },
-                    onNext = { if (!loading && page == shownPage && lastPage?.let { page < it } == true) { pageMotion.request(page + 1); loading = true; page++ } })
+                FeedPageBar(shownPage, shownPage, retained?.last ?: lastPage, loading || preparing && error == null, gutter,
+                    onPrevious = { requestPage(shownPage - 1) }, onNext = { requestPage(shownPage + 1) })
             }
+        }
+        RetainedProgress(submitted && error == null && memberError == null &&
+            (loading || preparing) && displayed != null, Modifier.align(Alignment.TopCenter))
         }
     }
 }
@@ -441,7 +459,7 @@ private fun SearchField(
     OutlinedTextField(value, onValue, modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
         supportingText = if (error != null || hint != null) ({ Text(error ?: hint.orEmpty()) }) else null,
         isError = error != null,
-        trailingIcon = if (value.isNotEmpty()) ({ IconButton(onClick = { onValue("") }) { Icon(Icons.Default.Close, clear) } }) else null,
+        trailingIcon = if (value.isNotEmpty()) ({ ForumIconButton(clear, Icons.Default.Close, onClick = { onValue("") }) }) else null,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSubmit() }))
 }

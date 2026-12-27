@@ -850,8 +850,11 @@ class ForumHomeTest {
             compose.onNodeWithText("Thêm chuyên mục").performScrollTo().assertIsEnabled()
             compose.onNodeWithText("Lối tắt").assertDoesNotExist()
             pressBack()
-            compose.waitUntil(5000) { compose.onAllNodesWithText("Thanh điều hướng").fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithContentDescription("Cài đặt").performClick()
+            val settings = compose.onNode(hasContentDescription("Cài đặt") and hasClickAction() and isEnabled())
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("Thanh điều hướng").fetchSemanticsNodes().isEmpty() && settings.isDisplayed()
+            }
+            settings.performClick()
             compose.waitUntil(5000) { compose.onNodeWithText("Duyệt diễn đàn").isDisplayed() }
             compose.onNodeWithText("Duyệt diễn đàn").performClick()
             compose.onNodeWithText("Tên người thả cảm xúc").performScrollTo().assertIsDisplayed()
@@ -1037,12 +1040,14 @@ class ForumHomeTest {
                 compose.onNode(hasText("Bỏ ghim Điểm báo") and SemanticsMatcher.expectValue(
                     SemanticsProperties.StateDescription, "Đã chọn")).assertIsDisplayed()
                 pressBack()
+                val home = compose.onNode(hasContentDescription("Diễn đàn") and hasClickAction() and isEnabled())
                 compose.waitUntil(5_000) {
-                    compose.onAllNodesWithText("Tất cả chuyên mục").fetchSemanticsNodes().isNotEmpty() ||
-                        compose.onAllNodesWithText("Chưa có chủ đề.").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithText("Bỏ ghim Điểm báo").fetchSemanticsNodes().isEmpty() &&
+                        (compose.onAllNodesWithText("Tất cả chuyên mục").fetchSemanticsNodes().isNotEmpty() ||
+                            (compose.onNodeWithText("Chưa có chủ đề.").isDisplayed() && home.isDisplayed()))
                 }
                 if (compose.onAllNodesWithText("Tất cả chuyên mục").fetchSemanticsNodes().isEmpty()) {
-                    compose.onNodeWithContentDescription("Diễn đàn").performClick()
+                    home.performClick()
                     compose.waitUntil(10_000) {
                         compose.onAllNodesWithText("Tất cả chuyên mục").fetchSemanticsNodes().isNotEmpty()
                     }
