@@ -339,12 +339,15 @@ class ThreadReplyFlowTest {
         fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
             automation.executeShellCommand(command)
         ).bufferedReader().use { it.readText() }
-        fun keyboardVisible() = shell("dumpsys input_method").contains("mInputShown=true")
-        if (keyboardVisible()) {
-            shell("input keyevent KEYCODE_BACK")
-            compose.waitUntil(5000) { !keyboardVisible() }
-            compose.onNodeWithText("Ghi chú").assertExists()
+        val window = compose.activity.window
+        val ime = WindowInsetsCompat.Type.ime()
+        fun keyboardVisible() = compose.runOnIdle {
+            ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(ime) == true
         }
+        compose.waitUntil("Composer keyboard opens", 15_000) { keyboardVisible() }
+        shell("input keyevent KEYCODE_BACK")
+        compose.waitUntil("First Back hides the keyboard", 5_000) { !keyboardVisible() }
+        compose.onNodeWithText("Ghi chú").assertExists()
         shell("input keyevent KEYCODE_BACK")
         await("Tiếp tục trả lời (1)")
         compose.onNodeWithText("Tiếp tục trả lời (1)").performClick()

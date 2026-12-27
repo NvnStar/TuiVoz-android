@@ -1,6 +1,8 @@
 /** Structured draft serialization preserves title, target and BBCode text. */
 package vn.tuivoz.app
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
@@ -359,10 +361,20 @@ class ComposerFlowTest {
             fun shell(command: String): String =
                 android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
                     .bufferedReader().use { it.readText() }
-            fun keyboardVisible() = shell("dumpsys input_method").contains("mInputShown=true")
-            if (keyboardVisible()) {
+            fun keyboardVisible() = automation.windows.any {
+                it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            }
+            val info = automation.serviceInfo
+            val flagsBefore = info.flags
+            try {
+                automation.serviceInfo = info.apply {
+                    flags = flagsBefore or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                }
+                compose.waitUntil("Composer keyboard opens", 15_000) { keyboardVisible() }
                 shell("input keyevent KEYCODE_BACK")
-                compose.waitUntil(5000) { !keyboardVisible() }
+                compose.waitUntil("First Back hides the keyboard", 5_000) { !keyboardVisible() }
+            } finally {
+                automation.serviceInfo = info.apply { flags = flagsBefore }
             }
             compose.runOnIdle { height.intValue = 220 }
             compose.waitForIdle()

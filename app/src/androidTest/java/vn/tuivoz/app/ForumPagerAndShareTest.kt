@@ -11,7 +11,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
@@ -44,6 +46,14 @@ class ForumPagerAndShareTest {
 
     private fun ForumReadFixture.pages() = requests.mapNotNull { path ->
         Regex("[?&]page=(\\d+)").find(path)?.groupValues?.get(1)?.toInt()
+    }
+
+    // Set page text without focusing the field so the IME cannot cover or move the picker
+    // while its validation message and controls are asserted.
+    private fun setPageText(text: String) {
+        compose.onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString(text))
+        }
     }
 
     private fun withPreferences(mode: String, block: () -> Unit) {
@@ -84,12 +94,12 @@ class ForumPagerAndShareTest {
             compose.onNodeWithContentDescription("Trang đầu").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Trang cuối").assertIsEnabled()
 
-            compose.onNode(hasSetTextAction()).performTextReplacement("9")
+            setPageText("9")
             compose.onNodeWithText("Mở").performClick()
             compose.onNodeWithText("Nhập số từ 1 đến 4.").assertIsDisplayed()
             compose.onNodeWithText("Đến trang").assertIsDisplayed()
 
-            compose.onNode(hasSetTextAction()).performTextReplacement("4")
+            setPageText("4")
             compose.onNodeWithText("Mở").performClick()
             awaitDescription("Trang 4 trên 4", substring = true)
             awaitText("Fixture topic 4")
@@ -133,7 +143,7 @@ class ForumPagerAndShareTest {
             compose.onNodeWithText("Bài cuối").assertDoesNotExist()
             compose.onAllNodesWithText("Trang trước").assertCountEquals(0)
             compose.onNodeWithContentDescription("Trang đầu").assertIsNotEnabled()
-            compose.onNode(hasSetTextAction()).performTextClearance()
+            setPageText("")
             compose.onNodeWithText("Mở").performClick()
             compose.onNodeWithText("Nhập số từ 1 đến 4.").assertIsDisplayed()
             assertEquals(listOf(1), fixture.pages())
@@ -146,10 +156,10 @@ class ForumPagerAndShareTest {
             compose.onNodeWithContentDescription("Trang trước").assertIsEnabled()
 
             compose.onNodeWithContentDescription("Đến trang, Trang 4 trên 4").performClick()
-            compose.onNode(hasSetTextAction()).performTextReplacement("0")
+            setPageText("0")
             compose.onNodeWithText("Mở").performClick()
             compose.onNodeWithText("Nhập số từ 1 đến 4.").assertIsDisplayed()
-            compose.onNode(hasSetTextAction()).performTextReplacement("2")
+            setPageText("2")
             compose.onNodeWithText("Mở").performClick()
             awaitText("Nội dung trang 2")
             awaitDescription("Đến trang, Trang 2 trên 4")
