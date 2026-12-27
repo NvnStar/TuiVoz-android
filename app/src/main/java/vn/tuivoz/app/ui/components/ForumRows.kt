@@ -14,23 +14,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import vn.tuivoz.app.data.api.ApiPayloadReader
 import vn.tuivoz.app.data.api.ThreadEntry
@@ -151,8 +156,18 @@ fun ForumThreadRow(
                             itemVerticalAlignment = Alignment.CenterVertically
                         ) {
                             val labelPadding = Modifier.padding(vertical = 4.dp)
-                            Box(touchTarget.then(profileTarget).then(labelPadding), contentAlignment = Alignment.CenterStart) {
-                                Text(username, style = authorStyle, color = palette.secondaryText)
+                            // Keep the 48 dp layout slot, but let the thread receive taps around the name.
+                            // Compose otherwise expands the label's hit area back to the avatar's size.
+                            val view = LocalViewConfiguration.current
+                            val nameView = remember(view) {
+                                object : ViewConfiguration by view {
+                                    override val minimumTouchTargetSize = DpSize(28.dp, 28.dp)
+                                }
+                            }
+                            CompositionLocalProvider(LocalViewConfiguration provides nameView) {
+                                Box(touchTarget.wrapContentSize(Alignment.CenterStart).then(profileTarget).then(labelPadding)) {
+                                    Text(username, style = authorStyle, color = palette.secondaryText)
+                                }
                             }
                             val metaStyle = MaterialTheme.typography.bodySmall
                             val emphasis = if (presentation == ForumPresentation.CHAT) FontWeight.SemiBold else FontWeight.Normal

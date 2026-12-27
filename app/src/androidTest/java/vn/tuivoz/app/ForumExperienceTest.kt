@@ -1507,8 +1507,7 @@ class ForumExperienceTest {
             }
         }
         compose.onNodeWithText("[Tin tức] Chủ đề dài", useUnmergedTree = true).performTouchInput { click() }
-        compose.onNode(hasText("Người viết") and hasClickAction())
-            .assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+        compose.onNode(hasText("Người viết") and hasClickAction()).performTouchInput { click() }
         compose.onNodeWithText("1 phút trước").assertIsDisplayed()
         compose.onNodeWithText("1 giờ trước", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Điểm báo", substring = true).assertDoesNotExist()
@@ -2068,7 +2067,7 @@ class ForumExperienceTest {
         latestNode.assert(hasText("40 trả lời"))
         compose.onNodeWithText("1 phút trước").assertIsDisplayed()
         val starter = compose.onNode(hasText("Người viết") and hasClickAction())
-        starter.assertIsDisplayed().assert48()
+        starter.assertIsDisplayed().assertHeightIsAtLeast(24.dp)
         val starterNode = starter.fetchSemanticsNode()
         assertEquals(Role.Button, starterNode.config[SemanticsProperties.Role])
         assertEquals("Mở hồ sơ Người viết", starterNode.config[SemanticsActions.OnClick].label)
