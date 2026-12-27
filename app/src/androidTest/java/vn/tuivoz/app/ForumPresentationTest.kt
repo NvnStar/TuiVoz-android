@@ -680,7 +680,7 @@ class ForumPresentationTest {
         }
     }
 
-    @Test fun forumRowsKeepFortyEightDpTargetsAndUseReducedStartGutter() {
+    @Test fun forumRowsKeepAvatarTargetAndUseReducedStartGutter() {
         val startGutter = mutableIntStateOf(8)
         var opened: Long? = null
         compose.setContent {
@@ -720,7 +720,8 @@ class ForumPresentationTest {
         assertEquals(author.top.value, bounds("1 phút trước").top.value, 1f)
         assertEquals(author.top.value, bounds("40 trả lời").top.value, 1f)
         compose.onNode(lastPageRow("Tiêu đề kiểm tra")).assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithText("An").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("A").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("An").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(7L, opened) }
     }
 
@@ -755,14 +756,24 @@ class ForumPresentationTest {
             for (label in listOf("Tap row", "1 phút trước", "40 trả lời", "An", "A")) {
                 compose.onNodeWithText(label, useUnmergedTree = true).performTouchInput { click() }
             }
+            // Blank space inside the old 48 dp username target belongs to the thread.
+            val name = compose.onNodeWithText("An", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val origin = row.fetchSemanticsNode().boundsInRoot.topLeft
+            row.performTouchInput {
+                val center = name.center - origin
+                click(center.copy(y = center.y - 19.dp.toPx()))
+                click(center.copy(y = center.y + 19.dp.toPx()))
+                val beside = if (dir == LayoutDirection.Ltr) name.left + 38.dp.toPx() else name.right - 38.dp.toPx()
+                click(center.copy(x = beside - origin.x))
+            }
             compose.runOnIdle { assertEquals(listOf(7L, 7L), members); valid.value = false }
             for (label in listOf("An", "A")) {
                 compose.onNodeWithText(label, useUnmergedTree = true).performTouchInput { click(); longClick() }
             }
-            compose.runOnIdle { assertEquals(6, opens); assertEquals(2, members.size); assertTrue(latest.isEmpty()) }
+            compose.runOnIdle { assertEquals(9, opens); assertEquals(2, members.size); assertTrue(latest.isEmpty()) }
         }
         row.performTouchInput { swipeUp() }
-        compose.runOnIdle { assertEquals(6, opens); assertTrue(latest.isEmpty()) }
+        compose.runOnIdle { assertEquals(9, opens); assertTrue(latest.isEmpty()) }
     }
 
     @Test fun forumHeadingKeepsItsStartWhenActionsAreAdded() {
