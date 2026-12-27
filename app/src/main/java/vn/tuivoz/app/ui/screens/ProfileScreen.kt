@@ -47,7 +47,7 @@ import vn.tuivoz.app.ui.components.MemberAuthorLabel
 import vn.tuivoz.app.ui.components.MemberLabel
 import vn.tuivoz.app.ui.components.PostAuthorBody
 import vn.tuivoz.app.ui.components.PostContent
-import vn.tuivoz.app.ui.components.postLinkHandler
+import vn.tuivoz.app.ui.components.LinkButton
 import vn.tuivoz.app.ui.components.ReadError
 import vn.tuivoz.app.ui.components.SkeletonKind
 import vn.tuivoz.app.ui.components.ThreadTitle
@@ -599,7 +599,6 @@ private fun MemberSearchRowItem(
 
 @Composable
 private fun ProfileAboutContent(user: JsonObject, id: Long, modifier: Modifier, gutter: Dp) {
-    val openLink = postLinkHandler()
     val about = user.memberText("about")
     val signature = user.memberText("signature")
     val website = user.memberText("website")
@@ -635,10 +634,7 @@ private fun ProfileAboutContent(user: JsonObject, id: Long, modifier: Modifier, 
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("Website: ", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     if (safe != null) {
-                        TextButton(
-                            onClick = { openLink(safe) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text(safe, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        LinkButton(safe) { Text(safe, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     } else {
                         Text(website, style = MaterialTheme.typography.bodyMedium)
                     }

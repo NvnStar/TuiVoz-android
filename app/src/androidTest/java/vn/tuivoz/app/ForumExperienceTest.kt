@@ -1116,7 +1116,7 @@ class ForumExperienceTest {
     @Test fun renderedPageEndRevealsPagerWithoutFetchingNextPage() {
         ForumReadFixture { path ->
             val page = path.substringAfter("page=", "1").substringBefore('&').toInt()
-            val rows = (1..if (page == 1) 20 else 1).joinToString(",") {
+            val rows = (1..if (page <= 2) 20 else 1).joinToString(",") {
                 """{"post_id":${page * 100 + it},"message":"Nội dung $page.$it"}"""
             }
             when (path.substringBefore('?')) {
@@ -1144,6 +1144,7 @@ class ForumExperienceTest {
             assertEquals(requests, fixture.requests.count { it.startsWith("/api/v1/threads/445") })
             next.assertIsEnabled().performClick()
             awaitPage(2)
+            compose.onNodeWithText("Đọc trang").assertIsDisplayed()
             compose.onNodeWithContentDescription("Đến trang, Trang 2 trên 3").assertIsDisplayed()
             next.assertIsEnabled().performClick()
             awaitPage(3)
@@ -1513,9 +1514,9 @@ class ForumExperienceTest {
         compose.onNodeWithText("Điểm báo", substring = true).assertDoesNotExist()
         compose.onNodeWithText("lượt xem", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Người cuối").assertDoesNotExist()
-        val pageAction = compose.onNodeWithContentDescription("Mở trang cuối").assert(hasText("20 trả lời"))
+        val pageAction = compose.onNode(lastPageRow("Chủ đề dài")).assert(hasText("20 trả lời"))
         pageAction.assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performTouchInput { click() }
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performTouchInput { longClick(androidx.compose.ui.geometry.Offset(5f, 10f)) }
         compose.onNodeWithText("Mới nhất").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(1, opened)
@@ -1541,10 +1542,11 @@ class ForumExperienceTest {
         listOf("Thiếu trả lời", "Sai trả lời", "Âm trả lời", "Đúng một trang").forEach {
             compose.onNodeWithText(it).assertIsDisplayed()
         }
-        compose.onNodeWithContentDescription("Mở trang cuối").assertDoesNotExist()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).assertCountEquals(0)
         compose.onNodeWithText("Mới nhất").assertDoesNotExist()
         listOf("A", "B", "C", "D").forEach { name ->
-            compose.onNode(hasText(name) and hasClickAction()).assertDoesNotExist()
+            compose.onAllNodesWithText(name, useUnmergedTree = true).assertCountEquals(2)
+                .assertAll(hasClickAction().not())
         }
     }
 
@@ -1608,7 +1610,7 @@ class ForumExperienceTest {
             compose.waitUntil(5000) { compose.onAllNodesWithText("Chủ đề dài").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Chủ đề dài").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("Trang một").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription("Mở trang cuối").performClick()
+            compose.onNode(lastPageRow("Chủ đề dài")).performSemanticsAction(SemanticsActions.OnLongClick)
             compose.waitUntil(5000) { compose.onAllNodesWithText("Trang hai").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(fixturePaths.any { it.startsWith("/api/v1/threads/742") && it.contains("page=2") })
         }
@@ -1735,8 +1737,10 @@ class ForumExperienceTest {
             var composed: Pair<String, Long>? = null
             compose.setContent {
                 TuiVozTheme {
-                    ProfileScreen(fixture.repository, 42, onCompose = { kind, id -> composed = kind to id },
-                        accountKey = 1, viewerId = viewer.value)
+                    vn.tuivoz.app.ui.components.ExternalLinkHost(fixture.repository) {
+                        ProfileScreen(fixture.repository, 42, onCompose = { kind, id -> composed = kind to id },
+                            accountKey = 1, viewerId = viewer.value)
+                    }
                 }
             }
             compose.waitUntil(5000) { compose.onAllNodesWithText("Hồ Sơ").fetchSemanticsNodes().isNotEmpty() }
@@ -1753,7 +1757,10 @@ class ForumExperienceTest {
             compose.onNodeWithText("Giới thiệu riêng", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Chữ ký mẫu", substring = true).assertIsDisplayed()
             compose.onNodeWithText("fb-name").assertIsDisplayed()
-            compose.onNodeWithText("https://safe.example").assertIsDisplayed()
+            compose.onNodeWithText("https://safe.example").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnLongClick)
+            compose.onNodeWithText("Liên kết bên ngoài").assertIsDisplayed()
+            compose.onNodeWithText("safe.example").assertIsDisplayed()
+            compose.onNodeWithText("Hủy").performClick()
             compose.onNodeWithText("bí mật").assertDoesNotExist()
             compose.onNodeWithText("null", substring = true).assertDoesNotExist()
 
@@ -2055,7 +2062,7 @@ class ForumExperienceTest {
         }
         val main = compose.onNode(hasText(title, substring = true) and hasClickAction())
         main.assertIsDisplayed().assert48()
-        val latestNode = compose.onNodeWithContentDescription("Mở trang cuối")
+        val latestNode = compose.onNode(lastPageRow(title))
         latestNode.assertIsDisplayed().assert48()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         latestNode.assert(hasText("40 trả lời"))
@@ -2066,7 +2073,7 @@ class ForumExperienceTest {
         assertEquals(Role.Button, starterNode.config[SemanticsProperties.Role])
         assertEquals("Mở hồ sơ Người viết", starterNode.config[SemanticsActions.OnClick].label)
         compose.onNodeWithText("Người cuối").assertDoesNotExist()
-        latestNode.performClick()
+        latestNode.performSemanticsAction(SemanticsActions.OnLongClick)
         starter.performClick()
         compose.runOnIdle {
             assertEquals(3, latest)
@@ -2175,7 +2182,7 @@ class ForumExperienceTest {
             compose.waitUntil(5000) { compose.onAllNodesWithText("Chủ đề dài").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Chủ đề dài").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("Trang một").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription("Mở trang cuối").performClick()
+            compose.onNode(lastPageRow("Chủ đề dài")).performSemanticsAction(SemanticsActions.OnLongClick)
             compose.waitUntil(5000) { compose.onAllNodesWithText("Trang hai").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(paths.any { it.startsWith("/api/v1/threads/742") && it.contains("page=2") })
 
@@ -2187,10 +2194,14 @@ class ForumExperienceTest {
                 compose.onAllNodesWithText("Chọn một chủ đề để đọc.").fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText("Trang hai").assertDoesNotExist()
-            compose.onNodeWithContentDescription("Mở trang cuối").assertExists()
+            compose.onNode(lastPageRow("Chủ đề dài")).assertExists()
                 .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
     }
+}
+
+internal fun lastPageRow(title: String) = hasText(title, substring = true) and SemanticsMatcher("Mở trang cuối") {
+    it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "Mở trang cuối"
 }
 
 internal fun androidx.compose.ui.test.junit4.ComposeContentTestRule.checkSplitReselection(adaptive: Boolean, last: Boolean) {
@@ -2222,7 +2233,7 @@ internal fun androidx.compose.ui.test.junit4.ComposeContentTestRule.checkSplitRe
         } }
         fun await(text: String) = waitUntil(5000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         fun select() {
-            if (last) onNodeWithContentDescription("Mở trang cuối").performClick() else onNodeWithText("Select A").performClick()
+            if (last) onNode(lastPageRow("Select A")).performSemanticsAction(SemanticsActions.OnLongClick) else onNodeWithText("Select A").performClick()
         }
         await("Select A")
         select()

@@ -221,6 +221,7 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
     var page by rememberSaveable(threadId) { mutableIntStateOf(initialPage.coerceAtLeast(1)) }
     var resume by rememberSaveable(threadId) { mutableStateOf(initialPage == 0 && selectedPost == 0L) }
     var appliedPageRequest by rememberSaveable(threadId) { mutableLongStateOf(0) }
+    var pendingTopPage by rememberSaveable(threadId) { mutableIntStateOf(0) }
     var lastPage by remember(threadId) { mutableIntStateOf(1) }
     var refresh by remember { mutableIntStateOf(0) }
     val listState = key(repository.origin.namespace, cacheScope?.accountScope, threadId, page) { rememberLazyListState() }
@@ -267,9 +268,12 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
     var watchError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var pendingPost by rememberSaveable(threadId) { mutableLongStateOf(0) }
+    var automaticAnchor by rememberSaveable(threadId) { mutableLongStateOf(0) }
     var firstLoad by remember { mutableStateOf(true) }
     val restore = remember(page) { nav.history.current.takeIf { it.page == page && (it.key != 0L || it.offset > 0) } }
     var restored by remember(page) { mutableStateOf(restore == null) }
+    var presented by remember(listState) { mutableStateOf(false) }
+    var placedAnchor by remember(listState) { mutableLongStateOf(0) }
     var published by remember(threadId) { mutableStateOf<ThreadReplyResult?>(null) }
     var redirected by remember(threadId) { mutableStateOf(false) }
     var sentNotice by remember(threadId) { mutableStateOf(false) }
@@ -358,6 +362,7 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
             if (publication != null && (!sessionReady || viewer?.userId != publication.viewer)) {
                 published = null
                 pendingPost = 0
+                automaticAnchor = 0
             } else if (publication != null && !redirected && publication.location.page == null &&
                 publication.location.post == null && pages != page) {
                 redirected = true
@@ -378,29 +383,33 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
                         }
                     } catch (e: Exception) { if (e is CancellationException) throw e; null }
                 } else null
-                val target = unread?.page ?: saved?.first?.coerceIn(1, pages) ?: 1
-                pendingPost = unread?.postId ?: saved?.second ?: 0
-                resume = false
-                if (target != page) { pageMotion.cancel(); page = target; return@LaunchedEffect }
+                if (resume) {
+                    val target = unread?.page ?: saved?.first?.coerceIn(1, pages) ?: 1
+                    pendingPost = unread?.postId ?: saved?.second ?: 0
+                    automaticAnchor = pendingPost
+                    resume = false
+                    if (target != page) { pageMotion.cancel(); page = target; return@LaunchedEffect }
+                }
             }
             val perPage = ApiPayloadReader.pagination(root)?.let { ApiPayloadReader.id(it, "per_page") } ?: 20L
             if (pendingPost > 0 && rows.none { it.id == pendingPost } &&
                 (publication == null || !redirected && publication.location.page == null)) {
+                val anchor = pendingPost
                 val target = try {
-                    val postRaw = withContext(Dispatchers.IO) { repository.post(pendingPost) }
+                    val postRaw = withContext(Dispatchers.IO) { repository.post(anchor) }
                     withContext(Dispatchers.Default) { ApiPayloadReader.detail(ApiPayloadReader.root(postRaw), "post") }
                 } catch (e: Exception) {
                     if (e is CancellationException || selectedPost > 0 && publication == null) throw e
                     null // A deleted reading anchor must not block opening the thread.
                 }
-                if (target != null && ApiPayloadReader.id(target, "thread_id") == threadId) {
+                if (pendingPost == anchor && target != null && ApiPayloadReader.id(target, "thread_id") == threadId) {
                     val position = ApiPayloadReader.text(target, "position").toIntOrNull()
                     if (position != null && position >= 0) {
                         val resolved = (position / perPage + 1).toInt()
                         if (resolved != page) { redirected = true; pageMotion.cancel(); page = resolved; return@LaunchedEffect }
                     }
                 }
-                if (publication == null) pendingPost = 0
+                if (publication == null) { pendingPost = 0; automaticAnchor = 0 }
             }
             if (publication != null && publication.location.post == null) {
                 published = null
@@ -422,6 +431,7 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
             if (publication != null) {
                 published = null
                 pendingPost = 0
+                automaticAnchor = 0
                 sentNotice = true
             }
             if (resolvedPage != null) {
@@ -458,29 +468,57 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
     }
     var menuOpen by remember(threadId) { mutableStateOf(false) }
     val find = remember(repository, threadId) { ThreadFindState() }
+    val header = rememberForumHeader(threadId, page,
+        pinned = observedBackup?.settings?.autoHideTopBar == false || find.open)
+    fun selectPage(target: Int) {
+        if (!entryActive || repository.api.retired || target <= 0) return
+        nav.cancel(clear = true)
+        nav.history = ReaderHistory(ReaderPoint(threadId, target))
+        resume = false
+        pendingPost = 0
+        automaticAnchor = 0
+        placedAnchor = 0
+        find.invalidate()
+        header.expand()
+        restored = true
+        if (page == target) {
+            pendingTopPage = 0
+            listState.requestScrollToItem(0, 0)
+        } else {
+            pendingTopPage = target
+            pageMotion.request(target)
+            page = target
+        }
+    }
     LaunchedEffect(pageRequestId, requestedPage, threadId, entryActive) {
-        if (!entryActive) return@LaunchedEffect
+        if (!entryActive || repository.api.retired) return@LaunchedEffect
         val requestId = pageRequestId
         val target = requestedPage
         if (requestId > appliedPageRequest && target != null && target > 0) {
-            nav.cancel(clear = true)
             appliedPageRequest = requestId
-            resume = false
-            pendingPost = 0
-            find.invalidate()
-            if (page != target) { pageMotion.request(target); page = target }
+            selectPage(target)
             onPageRequestApplied(requestId)
         }
     }
-    val header = rememberForumHeader(threadId, page,
-        pinned = observedBackup?.settings?.autoHideTopBar == false || find.open)
     val rendered = remember(preparedPosts) { preparedPosts?.filter { it.rule?.action != "delete" } }
     val readyPosts = remember(rendered) { rendered?.map(PreparedPost::post) }
     val ids = remember(readyPosts) { readyPosts.orEmpty().map { it.id } }
+    // The outgoing collector can run before composition disposes its list.
+    val listPage = page
+    val currentList by rememberUpdatedState(listState)
+    fun matchingLayout(): Boolean {
+        if (page != listPage || currentList !== listState || pendingTopPage != 0 || !restored ||
+            nav.thread != threadId || nav.pending != 0L || pendingPost != 0L || resume || repository.api.retired) return false
+        val layout = listState.layoutInfo
+        val index = listState.firstVisibleItemIndex
+        val first = layout.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
+        return layout.totalItemsCount == ids.size + 1 &&
+            (if (index == 0) first.key == "thread-title" else first.key == ids.getOrNull(index - 1))
+    }
     fun position(): ReaderPoint {
         val index = listState.firstVisibleItemIndex
         val key = ids.getOrNull(index - 1) ?: 0L
-        return ReaderPoint(threadId, page, key, index, listState.firstVisibleItemScrollOffset,
+        return ReaderPoint(threadId, listPage, key, index, listState.firstVisibleItemScrollOffset,
             nav.history.current.highlight, nav.expanded[key].orEmpty())
     }
     fun place(point: ReaderPoint) {
@@ -490,13 +528,18 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
         nav.restoreLocal = ::place
         onDispose { nav.restoreLocal = null }
     }
-    LaunchedEffect(readyPosts, entryActive, listState, pendingPost, nav.pending) {
-        if (!entryActive || readyPosts == null || pendingPost != 0L || nav.pending != 0L) return@LaunchedEffect
-        if (!restored && restore != null) { place(restore); restored = true }
-        withFrameNanos { }
-        snapshotFlow { position() }.collect { point ->
-            if (nav.pending == 0L && nav.thread == threadId && listState.layoutInfo.totalItemsCount == ids.size + 1)
-                nav.record(point)
+    LaunchedEffect(readyPosts, entryActive, listState, pendingPost, nav.pending, pendingTopPage) {
+        if (!entryActive || readyPosts == null || pendingPost != 0L || nav.pending != 0L || listPage != page) return@LaunchedEffect
+        if (pendingTopPage == listPage) {
+            if (readyPosts.isNotEmpty()) listState.requestScrollToItem(0, 0)
+            restored = true
+            pendingTopPage = 0
+        } else if (!restored && restore != null) {
+            place(restore)
+            restored = true
+        }
+        snapshotFlow { if (matchingLayout()) position() else null }.collect { point ->
+            if (point != null && matchingLayout()) nav.record(point)
         }
     }
     val animate = LocalForumMotion.current.standard
@@ -504,7 +547,7 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
         if (!entryActive || id <= 0 || nav.pending == id || repository.api.retired) return
         val source = position()
         nav.cancel()
-        find.close(); resume = false; pendingPost = 0
+        find.close(); resume = false; pendingPost = 0; automaticAnchor = 0; pendingTopPage = 0
         val rows = preparedPosts.orEmpty()
         val at = rows.indexOfFirst { it.post.id == id }
         if (at < 0) {
@@ -534,8 +577,6 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
         val target = preparedRows.indexOfFirst { it.post.id == pendingPost }
         resolvePostAnchor(preparedRows, target) ?: pendingPost
     }
-    var presented by remember(listState) { mutableStateOf(false) }
-    var placedAnchor by remember(listState) { mutableLongStateOf(0) }
     LaunchedEffect(listState, readyPosts, pendingPost, resolvedPost, published, freshPage, entryActive) {
         val rows = readyPosts ?: return@LaunchedEffect
         if (pendingPost == 0L || replyResult != null) return@LaunchedEffect
@@ -544,29 +585,32 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
             rendered?.any { it.post.id == id && it.rule?.action != "hide" } == true
         }
         val index = rows.indexOfFirst { it.id == match }
-        if (index >= 0) listState.requestScrollToItem(index + 1)
+        val automatic = published == null && automaticAnchor == pendingPost && pendingPost != 0L
+        if (index >= 0) listState.requestScrollToItem(if (automatic && index == 0) 0 else index + 1)
         placedAnchor = pendingPost
         if (entryActive) {
             if (published != null) { sentNotice = true; published = null }
+            if (automatic) automaticAnchor = 0
             pendingPost = 0
         }
     }
-    val visiblePosts = readyPosts.takeIf { restored && (
+    val visiblePosts = readyPosts.takeIf { pendingTopPage != page && restored && (
         presented || pendingPost == 0L || placedAnchor == pendingPost || replyResult != null)
     }
     SideEffect { if (visiblePosts != null) presented = true }
     val canRecord = entryActive && sessionReady && history?.account == (viewer?.userId ?: 0L) &&
-        pendingPost == 0L && nav.pending == 0L && !resume && !visiblePosts.isNullOrEmpty()
-    LaunchedEffect(history, canRecord, listState, ids, title, forumName) {
+        pendingPost == 0L && pendingTopPage == 0 &&
+        nav.pending == 0L && !resume && restored && !visiblePosts.isNullOrEmpty()
+    LaunchedEffect(history, canRecord, listState, ids, title, forumName, page, pendingTopPage) {
         if (!canRecord) return@LaunchedEffect
         // Ignore intermediate rows during flings and stale layouts while a new page is being placed.
         snapshotFlow {
-            if (listState.isScrollInProgress) return@snapshotFlow null
+            if (!matchingLayout() || listState.isScrollInProgress) return@snapshotFlow null
             val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index > 0 } ?: return@snapshotFlow null
             ids.getOrNull(row.index - 1)?.takeIf { it == row.key }
         }.collect { id ->
-            if (id != null && !repository.api.retired && nav.thread == threadId) {
-                history.record(ReadThread(threadId, title, forumName, page, id))
+            if (id != null && matchingLayout()) {
+                history.record(ReadThread(threadId, title, forumName, listPage, id))
             }
         }
     }
@@ -586,6 +630,8 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
         find.close()
         redirected = false
         published = result
+        automaticAnchor = 0
+        pendingTopPage = 0
         pendingPost = result.location.post ?: 0
         pageMotion.cancel()
         page = result.location.page ?: page
@@ -624,6 +670,8 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
             is FindScan.Hit -> {
                 nav.cancel(clear = true)
                 find.handoff = scanned
+                pendingTopPage = 0
+                automaticAnchor = 0
                 pageMotion.cancel()
                 page = scanned.page
             }
@@ -923,15 +971,7 @@ import vn.tuivoz.app.ui.theme.pageChangeMotion
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(Modifier.widthIn(max = 840.dp).fillMaxWidth()) {
                     ThreadPager(page, lastPage, loading || (visiblePosts == null && error == null),
-                         onPage = { target ->
-                             if (!activeNow) return@ThreadPager
-                             nav.cancel(clear = true)
-                             header.expand()
-                             find.invalidate()
-                             pendingPost = 0
-                            if (page == target) scope.launch { listState.scrollToItem(0) }
-                            else { pageMotion.request(target); page = target }
-                        },
+                         onPage = { target -> selectPage(target) },
                          onReply = if (allowReply) ({ if (canInteract) replies.collect(null, true) }) else null,
                          replyLabel = replies.label, replyBusy = replies.busy,
                          draftCount = replies.summary?.takeIf { it.exists }?.sources?.size,

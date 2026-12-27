@@ -3,9 +3,7 @@ package vn.tuivoz.app.ui.components
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.browser.customtabs.CustomTabsIntent
 import android.net.Uri
-import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +16,19 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.requireLayoutCoordinates
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.relocation.BringIntoViewModifierNode
+import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.runtime.saveable.rememberSaveable
 import vn.tuivoz.app.navigation.TuiVozDeepLinkParser
 import vn.tuivoz.app.navigation.TuiVozRoute
@@ -29,6 +40,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -62,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
@@ -119,6 +134,38 @@ internal val LocalReadOnlyFocus = staticCompositionLocalOf<ReadOnlyFocus?> { nul
     }
 }
 
+private data object KeepSelectionInPlace : ModifierNodeElement<SelectionRelocationNode>() {
+    override fun create() = SelectionRelocationNode()
+    override fun update(node: SelectionRelocationNode) = Unit
+    override fun InspectorInfo.inspectableProperties() { name = "keepSelectionInPlace" }
+}
+
+private class SelectionRelocationNode : Modifier.Node(), BringIntoViewModifierNode,
+    CompositionLocalConsumerModifierNode, PointerInputModifierNode {
+    // Android may still report keyboard mode during a touch hold.
+    private var pressed = false
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass == PointerEventPass.Initial) pressed = pointerEvent.changes.any { it.pressed }
+    }
+
+    override fun onCancelPointerInput() { pressed = false }
+
+    override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
+        // Long-press focuses the entire SelectionContainer. The touched word is already visible.
+        val container = requireLayoutCoordinates()
+        if (childCoordinates === container && (pressed || currentValueOf(LocalInputModeManager).inputMode == InputMode.Touch)) return
+
+        // Preserve keyboard focus and requests from individual links and controls.
+        bringIntoView {
+            if (!container.isAttached || !childCoordinates.isAttached) null
+            else boundsProvider()?.let { bounds ->
+                bounds.translate(container.localPositionOf(childCoordinates, bounds.topLeft) - bounds.topLeft)
+            }
+        }
+    }
+}
+
 @Composable internal fun ReadOnlySelection(content: @Composable () -> Unit) {
     val state = LocalReadOnlyFocus.current
     val owner = remember { Any() }
@@ -136,7 +183,7 @@ internal val LocalReadOnlyFocus = staticCompositionLocalOf<ReadOnlyFocus?> { nul
     CompositionLocalProvider(LocalClipboard provides copyAndClear) {
         Box(Modifier.onFocusChanged {
             if (it.hasFocus) state?.owner = owner else if (state?.owner === owner) state.owner = null
-        }.focusGroup()) { SelectionContainer(content = content) }
+        }.focusGroup()) { SelectionContainer(modifier = KeepSelectionInPlace, content = content) }
     }
 }
 
@@ -212,7 +259,7 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
 
 @Composable internal fun postLinkHandler(): (String) -> Unit {
     val origin = endpointRepository().origin
-    val context = LocalContext.current
+    val openExternal = externalLinkOpener()
     val direct = LocalPostLink.current
     val fallback = LocalOpenPost.current
     val openRoute = LocalOpenRoute.current
@@ -223,9 +270,40 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
             id != null && direct != null -> direct(id, target.id, target.page)
             id != null && fallback != null -> fallback(id)
             target != null && openRoute != null -> openRoute(target)
-            else -> runCatching { CustomTabsIntent.Builder().build().launchUrl(context, url.toUri()) }
+            else -> openExternal(url)
         }
     }
+}
+
+@Composable private fun LinkText(
+    text: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
+    textAlign: TextAlign? = null
+) {
+    val links = remember(text) {
+        text.getLinkAnnotations(0, text.length).filter {
+            (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith("url:") == true
+        }
+    }
+    if (links.isEmpty()) {
+        Text(text, modifier = modifier, inlineContent = inlineContent, textAlign = textAlign, style = style)
+        return
+    }
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val target = modifier.inspectOnHold(linkInspector()) { point ->
+        val result = layout ?: return@inspectOnHold null
+        // The nearest caret can be on either side of the glyph, even in wrapped or RTL text.
+        val caret = result.getOffsetForPosition(point)
+        val index = (caret - 1..caret).firstOrNull {
+            it in text.indices && result.getBoundingBox(it).contains(point)
+        } ?: return@inspectOnHold null
+        val link = links.firstOrNull { index in it.start until it.end }?.item as? LinkAnnotation.Clickable
+        link?.tag?.removePrefix("url:")
+    }
+    Text(text, modifier = target, inlineContent = inlineContent, textAlign = textAlign, style = style,
+        onTextLayout = { layout = it })
 }
 
 @Composable private fun InlineRun(raw: List<BBNode>) {
@@ -402,7 +480,7 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
     }
     val prose = forumProseStyle()
     val align = LocalParagraphAlignment.current
-    Text(content, modifier = if (align == TextAlign.Start) Modifier else Modifier.fillMaxWidth(),
+    LinkText(content, modifier = if (align == TextAlign.Start) Modifier else Modifier.fillMaxWidth(),
         inlineContent = images, textAlign = align,
         style = prose)
 }
@@ -468,7 +546,7 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
             val douyin = url?.let { MediaEmbeds.douyinTarget(null, it) }
             if (hasSpoiler || node.children.any { it is BBNode.Element && it.tag in setOf("img", "attach") }) {
                 NativeNodes(node.children)
-                if (url != null && url != text.trim().replace("&amp;", "&")) TextButton(onClick = { openLink(url) }) { Text("Mở liên kết") }
+                if (url != null && url != text.trim().replace("&amp;", "&")) LinkButton(url) { Text("Mở liên kết") }
             } else if (douyin != null) {
                 DouyinEmbedCard(endpointRepository(), douyin, Modifier.padding(vertical = 4.dp))
             } else if (url == null) Text(text, style = style)
@@ -485,7 +563,7 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
                         }
                     }
                 }
-                Text(annotated, style = style)
+                LinkText(annotated, style = style)
             }
         }
         "img", "attach" -> {
@@ -611,16 +689,21 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
             } else Text("[Tệp đính kèm]", style = style)
         }
         "media", "embed" -> {
+            if (node.children.any(::containsSpoiler)) {
+                NativeNodes(node.children)
+                return
+            }
             val site = node.argument?.lowercase()
-            val flickrKey = MediaEmbeds.flickrTarget(site, text)?.takeIf { MediaEmbeds.validFlickrKey(it) }
-            val douyin = MediaEmbeds.douyinTarget(site, text)
+            val destination = text.replace("&amp;", "&")
+            val flickrKey = MediaEmbeds.flickrTarget(site, destination)?.takeIf { MediaEmbeds.validFlickrKey(it) }
+            val douyin = MediaEmbeds.douyinTarget(site, destination)
             if (flickrKey != null) {
                 FlickrEmbedCard(endpointRepository(), flickrKey, Modifier.padding(vertical = 4.dp))
             } else if (douyin != null) {
                 DouyinEmbedCard(endpointRepository(), douyin, Modifier.padding(vertical = 4.dp))
             } else {
                 val urls = mapOf("youtube" to "https://www.youtube.com/watch?v=", "tiktok" to "https://www.tiktok.com/@_/video/", "facebook" to "https://www.facebook.com/watch/?v=", "reddit" to "https://www.reddit.com/comments/", "twitter" to "https://twitter.com/i/status/", "x" to "https://x.com/i/status/", "soundcloud" to "https://soundcloud.com/", "douyin" to "https://www.douyin.com/video/", "flickr" to "https://www.flickr.com/photos/")
-                val url = BBCodeRenderer.safeExternalUrl(text.replace("&amp;", "&"))
+                val url = BBCodeRenderer.safeExternalUrl(destination)
                     ?: urls[site]?.let { base -> if (text.matches(Regex("[a-zA-Z0-9_./-]{1,200}"))) base + text else null }
                 // VOZ wraps permalinks in [EMBED content="post-…"]. Trust the URL, not the tag metadata.
                 val thread = url?.let { TuiVozDeepLinkParser.parse(it, endpointRepository().origin) as? TuiVozRoute.Thread }
@@ -630,9 +713,7 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
                         val openLink = postLinkHandler()
                         ThreadLinkCard(thread) { openLink(url) }
                     }
-                    else -> TextButton(onClick = {
-                        runCatching { CustomTabsIntent.Builder().build().launchUrl(context, url.toUri()) }
-                    }) { Text("Mở ${node.argument ?: "nội dung"} trong trình duyệt") }
+                    else -> LinkButton(url) { Text("Mở ${node.argument ?: "nội dung"} trong trình duyệt") }
                 }
             }
         }

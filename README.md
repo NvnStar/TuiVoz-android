@@ -6,11 +6,13 @@ This independent project has no affiliation with or endorsement from voz.vn.
 
 ## What you can do
 
-- Browse forums, pin favorite boards, search posts and jump to the latest discussions.
-- Resume a thread from **Đọc tiếp**, jump to the first unread post, find text on a page and share a post as a link or image.
-- Collect quotes, compose replies, attach photos and recover drafts for each account and server.
-- Follow threads, manage bookmarks and read conversations when signed in.
-- Adjust text size, theme, filters and data usage. Wider windows can show a list and its selected thread side by side.
+- Use the suggested server or [self-host your own TuiVoz server](https://github.com/TuiVibe/TuiVoz#deploy).
+- View the thread list and a discussion side by side on wider screens.
+- Tap a thread to open it or long-press to jump to its last page.
+- Resume reading with **Đọc tiếp** or jump to the first unread post.
+- Tap a link to open it or long-press to inspect or copy its address.
+- Share a post as an image or link through Android’s share menu.
+- Recover drafts saved on your device for each account and server.
 
 ## Install
 
