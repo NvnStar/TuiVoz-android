@@ -31,6 +31,8 @@ import vn.tuivoz.app.navigation.ShareIntentParser
 import vn.tuivoz.app.data.preferences.DisplayPreferences
 import vn.tuivoz.app.navigation.TuiVozRoute
 import vn.tuivoz.app.ui.LocalEntryActive
+import vn.tuivoz.app.data.preferences.ReadThread
+import vn.tuivoz.app.data.preferences.ReadingHistory
 import vn.tuivoz.app.ui.components.LocalOpenRoute
 import vn.tuivoz.app.ui.components.LocalOpenPost
 import vn.tuivoz.app.ui.components.LocalThreadLinkPreviews
@@ -51,6 +53,47 @@ class ReaderPostNavigationTest {
         node.performClick()
     }
     private fun await(text: String) = compose.waitUntil(5000) { compose.onNodeWithText(text, useUnmergedTree = true).isDisplayed() }
+
+    @Test fun firstSavedPostIncludesHeading() = resumeAt(1)
+    @Test fun freshOpenIncludesHeading() = resumeAt(0)
+    @Test fun laterSavedPostRestores() = resumeAt(7)
+    @Test fun firstUnreadOverridesLaterHistory() = resumeAt(7, unread = 1)
+    @Test fun laterUnreadOverridesFirstHistory() = resumeAt(1, unread = 6)
+    @Test fun explicitFirstPostStillTargetsPost() = resumeAt(0, explicit = true)
+
+    private fun resumeAt(saved: Int, unread: Int = 0, explicit: Boolean = false) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val rows = (1..20).joinToString { """{"post_id":$it,"post_date":${100 + it},"username":"U$it","message":"Row $it"}""" }
+        ForumReadFixture(postPaths = setOf("/api/v1/threads/919/mark-read")) { path ->
+            when (path.substringBefore('?')) {
+                "/api/v1/threads/919" -> 200 to """{"thread":{"thread_id":919,"title":"Resume title","is_unread":${unread > 0},"visitor_read_date":${99 + unread}},"posts":[$rows],"pagination":{"last_page":1}}"""
+                "/api/v1/auth/status" -> 200 to """{"loggedIn":true,"me":{"user_id":7,"username":"Guest"},"accounts":[]}"""
+                else -> 200 to "{}"
+            }
+        }.use { fixture ->
+            val history = ReadingHistory(context, fixture.repository.origin.namespace, 7)
+            try {
+                if (saved > 0) history.record(ReadThread(919, "Resume title", "Forum", 1, saved.toLong()))
+                val tester = StateRestorationTester(compose)
+                lateinit var nav: ReaderNavigation
+                tester.setContent {
+                    nav = rememberReaderNavigation(if (explicit) 0L else 919L, if (explicit) 1 else 0)
+                    CompositionLocalProvider(LocalReaderNavigation provides nav) {
+                        TuiVozTheme { ThreadDetailScreen(fixture.repository, 919, selectedPost = if (explicit) 1 else 0, onReply = { _, _ -> }) }
+                    }
+                }
+                val target = if (explicit) 1 else unread.takeIf { it > 0 } ?: saved
+                await("U${target.coerceAtLeast(1)}")
+                val key = if (!explicit && target <= 1) 0L else target.toLong()
+                compose.runOnIdle { assertEquals(key, nav.history.current.key) }
+                if (key == 0L) await("Resume title")
+                compose.onNode(hasScrollToIndexAction()).performScrollToIndex(11)
+                compose.waitUntil(5000) { compose.runOnIdle { nav.history.current.key == 11L } }
+                tester.emulateSavedInstanceStateRestore()
+                await("U11")
+            } finally { history.clear() }
+        }
+    }
 
     @Test fun coldLinkToDeletedPageKeepsPage() = filteredLink(false)
     @Test fun remoteLinkToDeletedPageKeepsBack() = filteredLink(true)
@@ -285,6 +328,111 @@ class ReaderPostNavigationTest {
             compose.onNodeWithContentDescription("Quay lại").assertHasClickAction()
             assertEquals(2, calls.get())
         }
+    }
+
+    @Test fun splitRequestCancelsPendingJumpAndAcknowledgesOnce() {
+        val nav = ReaderNavigation(ReaderHistory(ReaderPoint(6, 1)))
+        val request = mutableLongStateOf(0)
+        val applied = mutableListOf<Long>()
+        lateinit var scope: kotlinx.coroutines.CoroutineScope
+        ForumReadFixture { path -> when (path) {
+            "/api/v1/threads/6?page=1" -> 200 to page(6, 1 to "Source")
+            "/api/v1/threads/6?page=3" -> 200 to page(6, *(301..320).map { it to "Target $it" }.toTypedArray())
+            else -> 200 to "{}"
+        } }.use { fixture ->
+            compose.setContent {
+                scope = rememberCoroutineScope()
+                CompositionLocalProvider(LocalReaderNavigation provides nav) {
+                    TuiVozTheme {
+                        ThreadDetailScreen(fixture.repository, 6, 1, onReply = { _, _ -> },
+                            pageRequestId = request.longValue, requestedPage = 3, onPageRequestApplied = { applied += it })
+                    }
+                }
+            }
+            await("Source")
+            val jump = compose.runOnIdle {
+                nav.start(scope, 42) { kotlinx.coroutines.awaitCancellation() }
+                requireNotNull(nav.job)
+            }
+            compose.runOnIdle { assertEquals(42L, nav.pending); request.longValue = 1 }
+            await("Target 301")
+            await("Thread 6")
+            compose.runOnIdle {
+                assertTrue(jump.isCancelled)
+                assertEquals(0L, nav.pending)
+                assertEquals(ReaderHistory(ReaderPoint(6, 3)), nav.history)
+                assertEquals(listOf(1L), applied)
+            }
+        }
+    }
+
+    @Test fun manualPageSurvivesRetryAndDelayedReplacement() = delayedReplacement(scrollBeforeRefresh = true)
+    @Test fun manualPageKeepsTitleThroughDelayedReplacement() = delayedReplacement(scrollBeforeRefresh = false)
+
+    private fun delayedReplacement(scrollBeforeRefresh: Boolean) {
+        val db = Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, AppDatabase::class.java).build()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        fun content(number: Int, label: String) = page(6, *(1..20).map {
+            number * 100 + it to "$label $it"
+        }.toTypedArray())
+        try {
+            ForumReadFixture { path -> when (path) {
+                "/api/v1/threads/6?page=1" -> 200 to content(1, "Start")
+                "/api/v1/threads/6?page=2" -> if (attempts.incrementAndGet() == 1) 503 to "{}" else 200 to content(2, "Retry")
+                "/api/v1/threads/6?page=3" -> {
+                    check(release.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                    200 to content(3, "Fresh")
+                }
+                else -> 200 to "{}"
+            } }.use { fixture ->
+                val cache = ReadCacheRepository(db.readCache())
+                fixture.repository.readCache = cache
+                runBlocking {
+                    cache.put(requireNotNull(fixture.repository.viewerCacheScope()), CacheKind.THREAD_PAGE, "6",
+                        content(3, "Cached"), page = 3, now = System.currentTimeMillis() - 120_000)
+                }
+                val nav = ReaderNavigation(ReaderHistory(ReaderPoint(6, 1)))
+                compose.setContent { CompositionLocalProvider(LocalReaderNavigation provides nav) {
+                    TuiVozTheme { ThreadDetailScreen(fixture.repository, 6, 1, onReply = { _, _ -> }) }
+                } }
+                await("Start 1")
+                val list = compose.onNode(hasScrollToIndexAction())
+                fun titleTop() = with(compose.density) {
+                    (compose.onNodeWithText("Thread 6", useUnmergedTree = true).getUnclippedBoundsInRoot().top -
+                        list.getUnclippedBoundsInRoot().top).toPx()
+                }
+                val baseline = titleTop()
+                val next = compose.onNodeWithContentDescription("Trang sau")
+                list.performScrollToIndex(10)
+                next.performClick()
+                await("Thử lại")
+                compose.onNodeWithText("Thử lại").performClick()
+                await("Retry 1")
+                await("Thread 6")
+                assertEquals(ReaderPoint(6, 2), nav.history.current)
+                list.performScrollToIndex(10)
+                next.performClick()
+                await("Cached 1")
+                await("Thread 6")
+                assertEquals(ReaderPoint(6, 3), nav.history.current)
+                assertEquals(baseline, titleTop(), 1f)
+                if (scrollBeforeRefresh) {
+                    list.performScrollToIndex(9)
+                    await("Cached 9")
+                }
+                release.countDown()
+                if (!scrollBeforeRefresh) {
+                    await("Fresh 1")
+                    assertEquals(baseline, titleTop(), 1f)
+                    compose.runOnIdle { assertEquals(ReaderPoint(6, 3), nav.history.current) }
+                    list.performScrollToIndex(9)
+                }
+                await("Fresh 9")
+                compose.runOnIdle { assertEquals(309L, nav.history.current.key) }
+                assertEquals(2, attempts.get())
+            }
+        } finally { release.countDown(); db.close() }
     }
 
     @Test fun incompleteFreshHintRefreshesWithoutPublishingWrongRows() {

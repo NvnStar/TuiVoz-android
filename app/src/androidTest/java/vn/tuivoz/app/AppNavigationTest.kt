@@ -1246,7 +1246,7 @@ class AdaptiveNavigationTest {
             }
             compose.onNodeWithText("Bài mới").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("Chủ đề dài").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription("Mở trang cuối").performClick()
+            compose.onNode(lastPageRow("Chủ đề dài")).performSemanticsAction(SemanticsActions.OnLongClick)
             compose.waitUntil(5000) { compose.onAllNodesWithText("Trang hai").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(fixture.requests.any { it.startsWith("/api/v1/threads/42") && it.contains("page=2") })
 
@@ -1256,9 +1256,9 @@ class AdaptiveNavigationTest {
             compose.onNodeWithText("Chủ đề dài").assertIsDisplayed()
             compose.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
             compose.waitUntil(5000) {
-                compose.onAllNodesWithContentDescription("Mở trang cuối").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(lastPageRow("Chủ đề dài")).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithContentDescription("Mở trang cuối").assertIsDisplayed()
+            compose.onNode(lastPageRow("Chủ đề dài")).assertIsDisplayed()
             compose.onNodeWithText("Trang hai").assertDoesNotExist()
         }
     }
@@ -1294,10 +1294,9 @@ class AdaptiveNavigationTest {
                 }
             }
             compose.waitUntil(5000) {
-                compose.onAllNodesWithContentDescription("Mở trang cuối").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(lastPageRow("Chủ đề dài")).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithContentDescription("Mở trang cuối")
-                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNode(lastPageRow("Chủ đề dài")).performSemanticsAction(SemanticsActions.OnLongClick)
             compose.waitUntil(5000) { compose.onAllNodesWithText("Trang hai").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(paths.any { it.startsWith("/api/v1/threads/742") && it.contains("page=2") })
             assertTrue(navigated.isEmpty())
@@ -1310,7 +1309,7 @@ class AdaptiveNavigationTest {
                 compose.onAllNodesWithText("Chọn một mục để xem").fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText("Trang hai").assertDoesNotExist()
-            compose.onNodeWithContentDescription("Mở trang cuối").assertExists()
+            compose.onNode(lastPageRow("Chủ đề dài")).assertExists()
         }
     }
 }
@@ -1722,7 +1721,7 @@ class AppNavigationTest {
             } }
             compose.onNodeWithText("Bài mới").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("Chủ đề dài").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription("Mở trang cuối").performClick()
+            compose.onNode(lastPageRow("Chủ đề dài")).performSemanticsAction(SemanticsActions.OnLongClick)
             compose.waitUntil(5000) { compose.onAllNodesWithText("Trang hai").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(fixture.requests.any { it.startsWith("/api/v1/threads/42") && it.contains("page=2") })
             compose.onNodeWithText("Trang một").assertDoesNotExist()

@@ -716,7 +716,8 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
              }
                    }) { padding ->
                         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).then(bodyMotion)) {
-                           content()
+                           vn.tuivoz.app.ui.components.ExternalLinkHost(repository,
+                               remember(entry, section, accountGeneration, activation) { Any() }, content)
                        }
                   }
                 }

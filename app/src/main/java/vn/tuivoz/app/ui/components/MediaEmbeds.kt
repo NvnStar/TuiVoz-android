@@ -2,14 +2,10 @@
 package vn.tuivoz.app.ui.components
 
 import android.annotation.SuppressLint
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -195,18 +191,14 @@ object MediaEmbeds {
 
     fun isAllowedMediaNavigation(url: String): Boolean = isAllowedDouyinEmbed(url)
 
-    fun openSafeExternal(context: Context, value: String?, allowedHosts: Set<String>? = null): Boolean {
-        val uri = safeHttpsUri(value) ?: return false
-        if (allowedHosts != null && uri.host?.lowercase(Locale.ROOT) !in allowedHosts) return false
-        return try {
-            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(value))
-            true
-        } catch (_: Exception) {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)))
-                true
-            } catch (_: Exception) { false }
-        }
+    internal fun externalPage(value: String?, allowedHosts: Set<String>): String? {
+        val uri = safeHttpsUri(value) ?: return null
+        return uri.toString().takeIf { uri.host.lowercase(Locale.ROOT) in allowedHosts }
+    }
+
+    internal fun playerExit(url: String, mainFrame: Boolean, gesture: Boolean, redirect: Boolean): String? {
+        if (!mainFrame || !gesture || redirect || isAllowedMediaNavigation(url)) return null
+        return externalPage(url, setOf("open.douyin.com", "www.douyin.com", "douyin.com"))
     }
 
     private fun safeFlickrImage(value: String): String? {
@@ -245,6 +237,7 @@ object MediaEmbeds {
 
 @Composable
 internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier: Modifier = Modifier) {
+    val inspect = linkInspector()
     val context = LocalContext.current
     val settings = LocalDisplayPreferences.current
     val saving = remember(settings.dataSaving) { effectiveDataSaving(context, settings.dataSaving) }
@@ -278,7 +271,7 @@ internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier
     if (saving || data == null) {
         Column(modifier) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(onClick = { MediaEmbeds.openSafeExternal(context, fallback, setOf("flic.kr", "www.flickr.com")) }) {
+            TextButton(onClick = { MediaEmbeds.externalPage(fallback, setOf("flic.kr", "www.flickr.com"))?.let(inspect) }) {
                 Text(if (saving) "Mở ảnh Flickr (tiết kiệm dữ liệu)" else if (failed) "Mở Flickr trong trình duyệt" else "Đang tải Flickr…")
             }
             if (!saving && !failed && loading) Text("Đang tải thông tin Flickr…", style = MaterialTheme.typography.bodySmall)
@@ -302,7 +295,7 @@ internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier
             Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Text(value.provider, style = MaterialTheme.typography.labelMedium)
                 if (value.title.isNotBlank()) Text(value.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = { MediaEmbeds.openSafeExternal(context, page, setOf("www.flickr.com", "flickr.com", "flic.kr")) }) {
+                TextButton(onClick = { MediaEmbeds.externalPage(page, setOf("www.flickr.com", "flickr.com", "flic.kr"))?.let(inspect) }) {
                     Text("Xem trên Flickr")
                 }
             }
@@ -313,6 +306,7 @@ internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget, modifier: Modifier = Modifier) {
+    val inspect by rememberUpdatedState(linkInspector())
     val context = LocalContext.current
     val settings = LocalDisplayPreferences.current
     val saving = remember(settings.dataSaving) { effectiveDataSaving(context, settings.dataSaving) }
@@ -344,7 +338,7 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
         Surface(modifier = modifier.fillMaxWidth(), tonalElevation = 1.dp) {
             Column(Modifier.padding(8.dp)) {
                 Text("Video Douyin · tiết kiệm dữ liệu")
-                TextButton(onClick = { MediaEmbeds.openSafeExternal(context, fallbackUrl, setOf("www.douyin.com", "douyin.com", "www.iesdouyin.com", "iesdouyin.com", "v.douyin.com")) }) {
+                TextButton(onClick = { MediaEmbeds.externalPage(fallbackUrl, setOf("www.douyin.com", "douyin.com", "www.iesdouyin.com", "iesdouyin.com", "v.douyin.com"))?.let(inspect) }) {
                     Text("Mở trên Douyin")
                 }
             }
@@ -360,14 +354,13 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
     }
     val video = resolved
     if (video == null) {
-        TextButton(onClick = { MediaEmbeds.openSafeExternal(context, fallbackUrl, setOf("www.douyin.com", "douyin.com", "www.iesdouyin.com", "iesdouyin.com", "v.douyin.com")) }) {
+        TextButton(onClick = { MediaEmbeds.externalPage(fallbackUrl, setOf("www.douyin.com", "douyin.com", "www.iesdouyin.com", "iesdouyin.com", "v.douyin.com"))?.let(inspect) }) {
             Text(if (failed) "Mở trên Douyin" else "Mở liên kết Douyin")
         }
         return
     }
     var playing by remember(video.embedUrl) { mutableStateOf(false) }
     var webView by remember { mutableStateOf<WebView?>(null) }
-    DisposableEffect(Unit) { onDispose { webView?.destroy(); webView = null } }
     Surface(modifier = modifier.fillMaxWidth(), tonalElevation = 1.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (playing) {
@@ -386,28 +379,33 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
                             this.settings.domStorageEnabled = false
                             this.settings.databaseEnabled = false
                             webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                    handleNavigation(view, request.url?.toString().orEmpty())
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val url = request.url.toString()
+                                    if (MediaEmbeds.isAllowedMediaNavigation(url)) return false
+                                    if (webView === view && !repository.api.retired) {
+                                        MediaEmbeds.playerExit(url, request.isForMainFrame, request.hasGesture(), request.isRedirect)
+                                            ?.let(inspect)
+                                    }
+                                    return true
+                                }
                                 @Deprecated("Deprecated in Java")
                                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
-                                    handleNavigation(view, url)
+                                    !MediaEmbeds.isAllowedMediaNavigation(url)
+
                                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                                    if (!url.isNullOrBlank() && url != "about:blank" && !MediaEmbeds.isAllowedMediaNavigation(url)) {
+                                    if (url != "about:blank" && !MediaEmbeds.isAllowedMediaNavigation(url.orEmpty())) {
                                         view.stopLoading()
-                                        MediaEmbeds.openSafeExternal(view.context, url, setOf("open.douyin.com", "www.douyin.com", "douyin.com"))
                                     }
-                                }
-                                private fun handleNavigation(view: WebView, url: String): Boolean {
-                                    if (MediaEmbeds.isAllowedMediaNavigation(url)) return false
-                                    MediaEmbeds.openSafeExternal(view.context, url, setOf("open.douyin.com", "www.douyin.com", "douyin.com"))
-                                    return true
                                 }
                             }
                             webView = this
                             loadUrl(video.embedUrl)
                         }
                     },
-                    update = { view -> if (view.url != video.embedUrl) view.loadUrl(video.embedUrl) },
+                    onRelease = { view ->
+                        if (webView === view) webView = null
+                        view.destroy()
+                    },
                     modifier = Modifier.fillMaxWidth().height(360.dp)
                 )
             } else {
@@ -418,7 +416,7 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
             }
             Row(Modifier.padding(horizontal = 8.dp)) {
                 TextButton(onClick = {
-                    MediaEmbeds.openSafeExternal(context, video.pageUrl, setOf("www.douyin.com", "douyin.com"))
+                    MediaEmbeds.externalPage(video.pageUrl, setOf("www.douyin.com", "douyin.com"))?.let(inspect)
                 }) { Text("Mở trên Douyin") }
             }
         }

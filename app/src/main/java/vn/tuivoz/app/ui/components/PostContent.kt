@@ -3,9 +3,7 @@ package vn.tuivoz.app.ui.components
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.browser.customtabs.CustomTabsIntent
 import android.net.Uri
-import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -212,7 +210,7 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
 
 @Composable internal fun postLinkHandler(): (String) -> Unit {
     val origin = endpointRepository().origin
-    val context = LocalContext.current
+    val inspect = linkInspector()
     val direct = LocalPostLink.current
     val fallback = LocalOpenPost.current
     val openRoute = LocalOpenRoute.current
@@ -223,7 +221,7 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
             id != null && direct != null -> direct(id, target.id, target.page)
             id != null && fallback != null -> fallback(id)
             target != null && openRoute != null -> openRoute(target)
-            else -> runCatching { CustomTabsIntent.Builder().build().launchUrl(context, url.toUri()) }
+            else -> inspect(url)
         }
     }
 }
@@ -611,16 +609,21 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
             } else Text("[Tệp đính kèm]", style = style)
         }
         "media", "embed" -> {
+            if (node.children.any(::containsSpoiler)) {
+                NativeNodes(node.children)
+                return
+            }
             val site = node.argument?.lowercase()
-            val flickrKey = MediaEmbeds.flickrTarget(site, text)?.takeIf { MediaEmbeds.validFlickrKey(it) }
-            val douyin = MediaEmbeds.douyinTarget(site, text)
+            val destination = text.replace("&amp;", "&")
+            val flickrKey = MediaEmbeds.flickrTarget(site, destination)?.takeIf { MediaEmbeds.validFlickrKey(it) }
+            val douyin = MediaEmbeds.douyinTarget(site, destination)
             if (flickrKey != null) {
                 FlickrEmbedCard(endpointRepository(), flickrKey, Modifier.padding(vertical = 4.dp))
             } else if (douyin != null) {
                 DouyinEmbedCard(endpointRepository(), douyin, Modifier.padding(vertical = 4.dp))
             } else {
                 val urls = mapOf("youtube" to "https://www.youtube.com/watch?v=", "tiktok" to "https://www.tiktok.com/@_/video/", "facebook" to "https://www.facebook.com/watch/?v=", "reddit" to "https://www.reddit.com/comments/", "twitter" to "https://twitter.com/i/status/", "x" to "https://x.com/i/status/", "soundcloud" to "https://soundcloud.com/", "douyin" to "https://www.douyin.com/video/", "flickr" to "https://www.flickr.com/photos/")
-                val url = BBCodeRenderer.safeExternalUrl(text.replace("&amp;", "&"))
+                val url = BBCodeRenderer.safeExternalUrl(destination)
                     ?: urls[site]?.let { base -> if (text.matches(Regex("[a-zA-Z0-9_./-]{1,200}"))) base + text else null }
                 // VOZ wraps permalinks in [EMBED content="post-…"]. Trust the URL, not the tag metadata.
                 val thread = url?.let { TuiVozDeepLinkParser.parse(it, endpointRepository().origin) as? TuiVozRoute.Thread }
@@ -630,9 +633,10 @@ internal fun inlineSticker(nodes: List<BBNode>, index: Int): Boolean {
                         val openLink = postLinkHandler()
                         ThreadLinkCard(thread) { openLink(url) }
                     }
-                    else -> TextButton(onClick = {
-                        runCatching { CustomTabsIntent.Builder().build().launchUrl(context, url.toUri()) }
-                    }) { Text("Mở ${node.argument ?: "nội dung"} trong trình duyệt") }
+                    else -> {
+                        val openLink = postLinkHandler()
+                        TextButton(onClick = { openLink(url) }) { Text("Mở ${node.argument ?: "nội dung"} trong trình duyệt") }
+                    }
                 }
             }
         }

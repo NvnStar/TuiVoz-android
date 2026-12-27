@@ -659,7 +659,7 @@ class ForumPresentationTest {
         }
         for (dir in LayoutDirection.entries) {
             compose.runOnIdle { direction.value = dir; reading.value = false }
-            fun starts() = listOf(compose.onNodeWithText("Title"), compose.onNode(
+            fun starts() = listOf(compose.onNodeWithText("Title", useUnmergedTree = true), compose.onNode(
                 hasClickAction() and hasText("Author").not() and hasText("Title").not()
             )).map { node ->
                 val bounds = node.getUnclippedBoundsInRoot()
@@ -699,9 +699,9 @@ class ForumPresentationTest {
                 }
             }
         }
-        val reducedStart = compose.onNodeWithText("Tiêu đề kiểm tra").getUnclippedBoundsInRoot().left.value
+        val reducedStart = compose.onNodeWithText("Tiêu đề kiểm tra", useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
         compose.runOnIdle { startGutter.intValue = 12 }
-        val defaultStart = compose.onNodeWithText("Tiêu đề kiểm tra").getUnclippedBoundsInRoot().left.value
+        val defaultStart = compose.onNodeWithText("Tiêu đề kiểm tra", useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
         assertEquals(4f, defaultStart - reducedStart, .5f)
         fun bounds(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val title = bounds("Tiêu đề kiểm tra")
@@ -715,13 +715,54 @@ class ForumPresentationTest {
         val rowBottom = compose.onRoot().getUnclippedBoundsInRoot().bottom
         val trailingGap = rowBottom - author.bottom
         assertTrue("Space below metadata including divider: $trailingGap", trailingGap in 12.dp..17.dp)
-        compose.onNodeWithText("Tiêu đề kiểm tra").assertTouchHeightIsEqualTo(48.dp)
+        compose.onNodeWithText("Tiêu đề kiểm tra").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(320.dp)
         assertTrue(author.top - title.bottom in 0.dp..19.dp)
         assertEquals(author.top.value, bounds("1 phút trước").top.value, 1f)
         assertEquals(author.top.value, bounds("40 trả lời").top.value, 1f)
-        compose.onNodeWithContentDescription("Mở trang cuối").assertHeightIsAtLeast(48.dp)
+        compose.onNode(lastPageRow("Tiêu đề kiểm tra")).assertHeightIsAtLeast(48.dp)
         compose.onNodeWithText("An").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         compose.runOnIdle { assertEquals(7L, opened) }
+    }
+
+    @Test fun rowGuttersMetadataAndAuthorBoundsAreIndependent() {
+        var opens = 0
+        val latest = mutableListOf<Int>()
+        val members = mutableListOf<Long>()
+        val direction = mutableStateOf(LayoutDirection.Ltr)
+        val valid = mutableStateOf(true)
+        compose.setContent {
+            TuiVozTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides direction.value,
+                    LocalOpenMember provides { members += it }) {
+                    Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                        ForumThreadRow(ThreadEntry(11, "Tap row", "An", date = 100,
+                            filterFields = mapOf("reply_count" to "40", "user_id" to if (valid.value) "7" else "0")),
+                            nowSeconds = 160, onOpenLatestPage = { latest += it }) { opens++ }
+                        repeat(20) { Text("Other content $it") }
+                    }
+                }
+            }
+        }
+        val row = compose.onNode(lastPageRow("Tap row"))
+        for (dir in LayoutDirection.entries) {
+            compose.runOnIdle { direction.value = dir; valid.value = true; opens = 0; members.clear() }
+            assertEquals("Mở chủ đề", row.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+            row.performTouchInput {
+                click(centerLeft + androidx.compose.ui.geometry.Offset(3f, 0f))
+                click(centerRight - androidx.compose.ui.geometry.Offset(3f, 0f))
+                click(androidx.compose.ui.geometry.Offset(if (dir == LayoutDirection.Ltr) 28f else width - 28f, height - 5f))
+            }
+            for (label in listOf("Tap row", "1 phút trước", "40 trả lời", "An", "A")) {
+                compose.onNodeWithText(label, useUnmergedTree = true).performTouchInput { click() }
+            }
+            compose.runOnIdle { assertEquals(listOf(7L, 7L), members); valid.value = false }
+            for (label in listOf("An", "A")) {
+                compose.onNodeWithText(label, useUnmergedTree = true).performTouchInput { click(); longClick() }
+            }
+            compose.runOnIdle { assertEquals(6, opens); assertEquals(2, members.size); assertTrue(latest.isEmpty()) }
+        }
+        row.performTouchInput { swipeUp() }
+        compose.runOnIdle { assertEquals(6, opens); assertTrue(latest.isEmpty()) }
     }
 
     @Test fun forumHeadingKeepsItsStartWhenActionsAreAdded() {
@@ -819,13 +860,13 @@ class ForumPresentationTest {
         compose.setContent {
             TuiVozTheme(DisplayPreferences(dataSaving = "on")) {
                 CompositionLocalProvider(LocalOpenRoute provides { routes.add(it) }, LocalOpenPost provides { posts.add(it) }) {
-                    Column {
+                    vn.tuivoz.app.ui.components.ExternalLinkHost { Column {
                         PostContent("[url=https://voz.vn/t/chuyen.42/page-2/]Chủ đề[/url]")
                         PostContent("https://voz.vn/f/tin.14/")
                         PostContent("[url=https://voz.vn/posts/72/]Bài viết[/url]")
                         PostContent("""[EMBED content="thread-43"]https://voz.vn/t/chuyen.43/page-3/[/EMBED]""")
                         PostContent("""[EMBED content="post-72"]https://example.org/p/72[/EMBED]""")
-                    }
+                    } }
                 }
             }
         }
@@ -837,6 +878,10 @@ class ForumPresentationTest {
             assertEquals(listOf(TuiVozRoute.Thread(42, 2), TuiVozRoute.Forum(14), TuiVozRoute.Thread(43, 3)), routes)
             assertEquals(listOf(72L), posts)
         }
+        compose.onNodeWithText("Liên kết bên ngoài").assertDoesNotExist()
+        compose.onNodeWithText("Mở nội dung trong trình duyệt").performClick()
+        compose.onNodeWithText("https://example.org/p/72").assertIsDisplayed()
+        compose.onNodeWithText("Hủy").performClick()
     }
 
     @OptIn(DelicateCoilApi::class)

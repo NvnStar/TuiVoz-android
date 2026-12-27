@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MediaEmbedsTest {
+    @Test fun outboundPagesPreserveEscapesAndRequireExactProvider() {
+        val allowed = setOf("flic.kr")
+        val url = "https://flic.kr:8443/p/Abc?q=%2F%20#photo"
+        assertEquals(url, MediaEmbeds.externalPage(url, allowed))
+        for (bad in listOf(null, "http://flic.kr/p/Abc", "https://flic.kr.example.org", "https://user@flic.kr",
+            "https://flic.kr:0", "https://flic.kr:65536", "https://flic.kr/%zz", url + "x".repeat(4096))) {
+            assertNull(MediaEmbeds.externalPage(bad, allowed))
+        }
+        val page = "https://www.douyin.com/video/123456"
+        assertEquals(page, MediaEmbeds.playerExit(page, true, true, false))
+        assertNull(MediaEmbeds.playerExit(page, false, true, false))
+        assertNull(MediaEmbeds.playerExit(page, true, false, false))
+        assertNull(MediaEmbeds.playerExit(page, true, true, true))
+        assertNull(MediaEmbeds.playerExit(url, true, true, false))
+        assertNull(MediaEmbeds.playerExit(MediaEmbeds.canonicalDouyin("123456")!!.embedUrl, true, true, false))
+    }
+
     @Test fun flickrKeysValidateBeforeRequests() {
         assertTrue(MediaEmbeds.validFlickrKey("Abc_123-xyz"))
         assertFalse(MediaEmbeds.validFlickrKey("ab"))

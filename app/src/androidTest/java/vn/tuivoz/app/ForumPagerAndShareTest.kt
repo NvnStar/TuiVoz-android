@@ -3,6 +3,11 @@ package vn.tuivoz.app
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
+import vn.tuivoz.app.ui.screens.LocalReaderNavigation
+import vn.tuivoz.app.ui.screens.ReaderHistory
+import vn.tuivoz.app.ui.screens.ReaderNavigation
+import vn.tuivoz.app.ui.screens.ReaderPoint
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -117,11 +122,12 @@ class ForumPagerAndShareTest {
     }
 
     @Test fun threadPagePickerUsesSharedSheetAndLoadsTargetPage() {
+        val nav = ReaderNavigation(ReaderHistory(ReaderPoint(77, 1)))
         ForumReadFixture { path ->
             val page = Regex("[?&]page=(\\d+)").find(path)?.groupValues?.get(1)?.toInt() ?: 1
             when (path.substringBefore('?')) {
                 "/api/v1/threads/77" -> {
-                    val extra = if (page == 4) (41..65).joinToString(prefix = ",") { """{"post_id":$it,"message":"Bài $it"}""" } else ""
+                    val extra = (1..19).joinToString(prefix = ",") { """{"post_id":${page * 100 + it},"message":"Bài $page.$it"}""" }
                     200 to """{"thread":{"thread_id":77,"title":"Chủ đề phân trang","can_reply":false},
                         "posts":[{"post_id":${page * 10},"message":"Nội dung trang $page"}$extra],"pagination":{"last_page":4}}"""
                 }
@@ -131,10 +137,30 @@ class ForumPagerAndShareTest {
         }.use { fixture ->
             compose.setContent {
                 TuiVozTheme(DisplayPreferences(motion = "off")) {
-                    ThreadDetailScreen(fixture.repository, 77, initialPage = 1, onReply = { _, _ -> })
+                    CompositionLocalProvider(LocalReaderNavigation provides nav) {
+                        ThreadDetailScreen(fixture.repository, 77, initialPage = 1, onReply = { _, _ -> })
+                    }
                 }
             }
             awaitText("Nội dung trang 1")
+            val list = compose.onNode(hasScrollToIndexAction())
+            fun top() = with(compose.density) {
+                (compose.onNodeWithText("Chủ đề phân trang", useUnmergedTree = true)
+                    .getUnclippedBoundsInRoot().top - list.getUnclippedBoundsInRoot().top).toPx()
+            }
+            val baseline = top()
+            fun checkPage(page: Int) {
+                awaitText("Nội dung trang $page")
+                compose.waitForIdle()
+                assertEquals(baseline, top(), 1f)
+                compose.runOnIdle { assertEquals(ReaderPoint(77, page), nav.history.current) }
+            }
+            fun middle() {
+                list.performScrollToIndex(9)
+                list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -47f) }
+                compose.waitUntil(5000) { compose.runOnIdle { nav.history.current.offset > 0 } }
+            }
+            middle()
             compose.onNodeWithContentDescription("Trang trước").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Trang sau").assertIsEnabled()
             compose.onNodeWithContentDescription("Đến trang, Trang 1 trên 4").performClick()
@@ -148,22 +174,39 @@ class ForumPagerAndShareTest {
             compose.onNodeWithText("Nhập số từ 1 đến 4.").assertIsDisplayed()
             assertEquals(listOf(1), fixture.pages())
             compose.onNodeWithContentDescription("Trang cuối").assertIsEnabled().performClick()
-            awaitText("Nội dung trang 4")
+            checkPage(4)
             compose.onNodeWithText("Nội dung trang 4").assertIsDisplayed()
             awaitDescription("Đến trang, Trang 4 trên 4")
             assertEquals(listOf(1, 4), fixture.pages())
             compose.onNodeWithContentDescription("Trang sau").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Trang trước").assertIsEnabled()
 
+            middle()
             compose.onNodeWithContentDescription("Đến trang, Trang 4 trên 4").performClick()
             setPageText("0")
             compose.onNodeWithText("Mở").performClick()
             compose.onNodeWithText("Nhập số từ 1 đến 4.").assertIsDisplayed()
             setPageText("2")
             compose.onNodeWithText("Mở").performClick()
-            awaitText("Nội dung trang 2")
+            checkPage(2)
             awaitDescription("Đến trang, Trang 2 trên 4")
             assertEquals(listOf(1, 4, 2), fixture.pages())
+            middle()
+            compose.onNodeWithContentDescription("Trang trước").performClick()
+            checkPage(1)
+            middle()
+            compose.onNodeWithContentDescription("Trang sau").performClick()
+            checkPage(2)
+            middle()
+            compose.onNodeWithContentDescription("Đến trang, Trang 2 trên 4").performClick()
+            setPageText("2")
+            compose.onNodeWithText("Mở").performClick()
+            checkPage(2)
+            assertEquals(listOf(1, 4, 2, 1, 2), fixture.pages())
+            middle()
+            compose.onNodeWithContentDescription("Đến trang, Trang 2 trên 4").performClick()
+            compose.onNodeWithContentDescription("Trang đầu").performClick()
+            checkPage(1)
         }
     }
 

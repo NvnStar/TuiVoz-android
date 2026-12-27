@@ -2,6 +2,8 @@
 package vn.tuivoz.app.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,12 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,9 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -105,10 +103,12 @@ fun ForumThreadRow(
     }
     val palette = LocalForumPalette.current
     val replies = thread.filterFields["reply_count"]?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+    val latestPage = replies?.let(::threadLastPage)?.takeIf { it > 1 && onOpenLatestPage != null }
+    val latestActionLabel = "Mở trang cuối".takeIf { latestPage != null }
     val touchTarget = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
     val profileTarget = if (starterId != null)
         Modifier.clickable(role = Role.Button, onClickLabel = "Mở hồ sơ $username") { openMember(starterId) }
-    else Modifier
+    else Modifier.pointerInput(Unit) { detectTapGestures(onTap = {}) }
     val titleStyle = MaterialTheme.typography.titleMedium
     Surface(
         color = if (highlighted || selected) palette.selectedContainer else palette.content,
@@ -123,64 +123,50 @@ fun ForumThreadRow(
                         val start = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - width else 0f
                         drawRect(palette.link, androidx.compose.ui.geometry.Offset(start, 0f), Size(width, size.height))
                     } else Modifier)
+                    .combinedClickable(
+                        onClickLabel = "Mở chủ đề",
+                        role = Role.Button,
+                        onLongClickLabel = latestActionLabel,
+                        onLongClick = latestPage?.let { page -> { onOpenLatestPage?.invoke(page) } },
+                        onClick = onOpen
+                    )
+                    .semantics { if (status.isNotEmpty()) stateDescription = status.joinToString(" · ") }
             ) {
                 Row(
                     Modifier.weight(1f).padding(start = startGutter, end = gutter),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                Box(touchTarget.then(profileTarget), contentAlignment = Alignment.Center) {
-                    MemberAvatar(username, thread.filterFields["avatar_url"], Modifier.offset(y = 1.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    // Use Compose's minimum touch area without reserving a second full button row.
-                    Box(Modifier.fillMaxWidth()
-                        .clickable(role = Role.Button, onClickLabel = "Mở chủ đề", onClick = onOpen)
-                        .semantics { if (status.isNotEmpty()) stateDescription = status.joinToString(" · ") }
-                        .padding(top = 11.dp)) {
-                        ThreadTitle(thread.title, thread.prefix, thread.prefixId, titleStyle, color = palette.threadTitle,
-                            fontWeight = if (thread.unread == true || selected) FontWeight.Bold else FontWeight.Normal)
+                    Box(touchTarget.then(profileTarget), contentAlignment = Alignment.Center) {
+                        MemberAvatar(username, thread.filterFields["avatar_url"], Modifier.offset(y = 1.dp))
                     }
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val labelPadding = Modifier.padding(vertical = 4.dp)
-                        Box(touchTarget.then(profileTarget).then(labelPadding), contentAlignment = Alignment.CenterStart) {
-                            Text(username, style = authorStyle, color = palette.secondaryText)
+                    Column(Modifier.weight(1f)) {
+                        // The whole row is the single open target; keep the compact title spacing.
+                        Box(Modifier.fillMaxWidth().padding(top = 11.dp)) {
+                            ThreadTitle(thread.title, thread.prefix, thread.prefixId, titleStyle, color = palette.threadTitle,
+                                fontWeight = if (thread.unread == true || selected) FontWeight.Bold else FontWeight.Normal)
                         }
-                        val metaStyle = MaterialTheme.typography.bodySmall
-                        val emphasis = if (presentation == ForumPresentation.CHAT) FontWeight.SemiBold else FontWeight.Normal
-                        if (lastActivity != null) {
-                            Text(forumRelativeTime(lastActivity, nowSeconds, keepRelative = true),
-                                modifier = labelPadding, style = metaStyle, fontWeight = emphasis, color = palette.secondaryText)
-                        }
-                        if (replies != null) {
-                            val label = "${NumberDisplay.format(replies.toString(), fullNumbers, "thread")} trả lời"
-                            val page = threadLastPage(replies)
-                            if (page != null && page > 1 && onOpenLatestPage != null) {
-                                Box(touchTarget
-                                    .clickable(role = Role.Button) { onOpenLatestPage(page) }
-                                    .semantics {
-                                        contentDescription = "Mở trang cuối"
-                                        stateDescription = label
-                                    }.then(labelPadding),
-                                    contentAlignment = Alignment.Center) {
-                                    Row(verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(label, style = metaStyle, fontWeight = emphasis,
-                                            color = palette.link)
-                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
-                                            tint = palette.link, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            } else {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val labelPadding = Modifier.padding(vertical = 4.dp)
+                            Box(touchTarget.then(profileTarget).then(labelPadding), contentAlignment = Alignment.CenterStart) {
+                                Text(username, style = authorStyle, color = palette.secondaryText)
+                            }
+                            val metaStyle = MaterialTheme.typography.bodySmall
+                            val emphasis = if (presentation == ForumPresentation.CHAT) FontWeight.SemiBold else FontWeight.Normal
+                            if (lastActivity != null) {
+                                Text(forumRelativeTime(lastActivity, nowSeconds, keepRelative = true),
+                                    modifier = labelPadding, style = metaStyle, fontWeight = emphasis, color = palette.secondaryText)
+                            }
+                            if (replies != null) {
+                                val label = "${NumberDisplay.format(replies.toString(), fullNumbers, "thread")} trả lời"
                                 Text(label, modifier = labelPadding, style = metaStyle, fontWeight = emphasis,
                                     color = palette.secondaryText)
                             }
                         }
                     }
-                }
                 }
             }
             HorizontalDivider(color = palette.divider)
