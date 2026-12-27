@@ -237,7 +237,6 @@ object MediaEmbeds {
 
 @Composable
 internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier: Modifier = Modifier) {
-    val inspect = linkInspector()
     val context = LocalContext.current
     val settings = LocalDisplayPreferences.current
     val saving = remember(settings.dataSaving) { effectiveDataSaving(context, settings.dataSaving) }
@@ -271,7 +270,7 @@ internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier
     if (saving || data == null) {
         Column(modifier) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(onClick = { MediaEmbeds.externalPage(fallback, setOf("flic.kr", "www.flickr.com"))?.let(inspect) }) {
+            LinkButton(MediaEmbeds.externalPage(fallback, setOf("flic.kr", "www.flickr.com"))) {
                 Text(if (saving) "Mở ảnh Flickr (tiết kiệm dữ liệu)" else if (failed) "Mở Flickr trong trình duyệt" else "Đang tải Flickr…")
             }
             if (!saving && !failed && loading) Text("Đang tải thông tin Flickr…", style = MaterialTheme.typography.bodySmall)
@@ -295,7 +294,7 @@ internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier
             Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Text(value.provider, style = MaterialTheme.typography.labelMedium)
                 if (value.title.isNotBlank()) Text(value.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = { MediaEmbeds.externalPage(page, setOf("www.flickr.com", "flickr.com", "flic.kr"))?.let(inspect) }) {
+                LinkButton(MediaEmbeds.externalPage(page, setOf("www.flickr.com", "flickr.com", "flic.kr"))) {
                     Text("Xem trên Flickr")
                 }
             }
@@ -306,7 +305,7 @@ internal fun FlickrEmbedCard(repository: TuiVozRepository, key: String, modifier
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget, modifier: Modifier = Modifier) {
-    val inspect by rememberUpdatedState(linkInspector())
+    val openExternal by rememberUpdatedState(externalLinkOpener())
     val context = LocalContext.current
     val settings = LocalDisplayPreferences.current
     val saving = remember(settings.dataSaving) { effectiveDataSaving(context, settings.dataSaving) }
@@ -334,11 +333,13 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
         is DouyinTarget.ShortLink -> target.url
         is DouyinTarget.Video -> target.originalUrl ?: target.video.pageUrl
     }
+    val fallback = MediaEmbeds.externalPage(fallbackUrl,
+        setOf("www.douyin.com", "douyin.com", "www.iesdouyin.com", "iesdouyin.com", "v.douyin.com"))
     if (saving) {
         Surface(modifier = modifier.fillMaxWidth(), tonalElevation = 1.dp) {
             Column(Modifier.padding(8.dp)) {
                 Text("Video Douyin · tiết kiệm dữ liệu")
-                TextButton(onClick = { MediaEmbeds.externalPage(fallbackUrl, setOf("www.douyin.com", "douyin.com", "www.iesdouyin.com", "iesdouyin.com", "v.douyin.com"))?.let(inspect) }) {
+                LinkButton(fallback) {
                     Text("Mở trên Douyin")
                 }
             }
@@ -354,7 +355,7 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
     }
     val video = resolved
     if (video == null) {
-        TextButton(onClick = { MediaEmbeds.externalPage(fallbackUrl, setOf("www.douyin.com", "douyin.com", "www.iesdouyin.com", "iesdouyin.com", "v.douyin.com"))?.let(inspect) }) {
+        LinkButton(fallback) {
             Text(if (failed) "Mở trên Douyin" else "Mở liên kết Douyin")
         }
         return
@@ -384,7 +385,7 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
                                     if (MediaEmbeds.isAllowedMediaNavigation(url)) return false
                                     if (webView === view && !repository.api.retired) {
                                         MediaEmbeds.playerExit(url, request.isForMainFrame, request.hasGesture(), request.isRedirect)
-                                            ?.let(inspect)
+                                            ?.let(openExternal)
                                     }
                                     return true
                                 }
@@ -415,9 +416,9 @@ internal fun DouyinEmbedCard(repository: TuiVozRepository, target: DouyinTarget,
                 }
             }
             Row(Modifier.padding(horizontal = 8.dp)) {
-                TextButton(onClick = {
-                    MediaEmbeds.externalPage(video.pageUrl, setOf("www.douyin.com", "douyin.com"))?.let(inspect)
-                }) { Text("Mở trên Douyin") }
+                LinkButton(MediaEmbeds.externalPage(video.pageUrl, setOf("www.douyin.com", "douyin.com"))) {
+                    Text("Mở trên Douyin")
+                }
             }
         }
     }

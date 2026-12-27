@@ -10,7 +10,7 @@ This independent project has no affiliation with or endorsement from voz.vn.
 - View the thread list and a discussion side by side on wider screens.
 - Tap a thread to open it or long-press to jump to its last page.
 - Resume reading with **Đọc tiếp** or jump to the first unread post.
-- Inspect or copy a link’s full address without contacting the site.
+- Tap a link to open it or long-press to inspect or copy its address.
 - Share a post as an image or link through Android’s share menu.
 - Recover drafts saved on your device for each account and server.
 

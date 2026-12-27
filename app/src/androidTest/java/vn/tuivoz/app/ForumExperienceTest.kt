@@ -1757,7 +1757,7 @@ class ForumExperienceTest {
             compose.onNodeWithText("Giới thiệu riêng", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Chữ ký mẫu", substring = true).assertIsDisplayed()
             compose.onNodeWithText("fb-name").assertIsDisplayed()
-            compose.onNodeWithText("https://safe.example").assertIsDisplayed().performClick()
+            compose.onNodeWithText("https://safe.example").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnLongClick)
             compose.onNodeWithText("Liên kết bên ngoài").assertIsDisplayed()
             compose.onNodeWithText("safe.example").assertIsDisplayed()
             compose.onNodeWithText("Hủy").performClick()

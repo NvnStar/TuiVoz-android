@@ -879,7 +879,7 @@ class ForumPresentationTest {
             assertEquals(listOf(72L), posts)
         }
         compose.onNodeWithText("Liên kết bên ngoài").assertDoesNotExist()
-        compose.onNodeWithText("Mở nội dung trong trình duyệt").performClick()
+        compose.onNodeWithText("Mở nội dung trong trình duyệt").performTouchInput { longClick() }
         compose.onNodeWithText("https://example.org/p/72").assertIsDisplayed()
         compose.onNodeWithText("Hủy").performClick()
     }
