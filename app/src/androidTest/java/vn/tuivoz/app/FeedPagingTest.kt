@@ -12,7 +12,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,12 +20,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TestRule
 import vn.tuivoz.app.data.filters.FilterCondition
 import vn.tuivoz.app.data.filters.FilterRule
 import vn.tuivoz.app.data.preferences.DisplayPreferences
@@ -53,19 +50,8 @@ class FeedPagingTest {
         }
     }
 
-    private annotation class QueueEffects
-
     private lateinit var compose: ComposeContentTestRule
-
-    // Queue the gated board response on the UI thread. Lazy-list scroll actions in other
-    // tests rely on the default dispatcher to apply the scroll before measuring the next row.
-    @OptIn(ExperimentalTestApi::class)
-    @get:Rule val composeRule = TestRule { base, description ->
-        compose = if (description.getAnnotation(QueueEffects::class.java) != null) {
-            createComposeRule(effectContext = StandardTestDispatcher())
-        } else createComposeRule()
-        compose.apply(base, description)
-    }
+    @get:Rule val composeRule = composeTestRule { compose = it }
 
     @Test fun latestSurvivesDirectoryCompletion() = latestDuringDirectoryChange(false)
     @Test fun latestSurvivesDirectoryError() = latestDuringDirectoryChange(true)
