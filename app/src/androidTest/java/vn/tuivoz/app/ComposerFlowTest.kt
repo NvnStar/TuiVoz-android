@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import vn.tuivoz.app.ui.components.PhotoConfirmation
 import vn.tuivoz.app.ui.components.writePostSnapshot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -28,10 +28,14 @@ import vn.tuivoz.app.ui.screens.DraftForm
 import vn.tuivoz.app.ui.theme.TuiVozTheme
 
 class ComposerFlowTest {
-    @get:Rule val compose = createComposeRule()
+    private lateinit var compose: ComposeContentTestRule
+    @get:Rule val composeRule = composeTestRule { compose = it }
 
+    @QueueEffects
     @Test fun guestTitleIsAHeading() = checkTitle("guest", "Đăng nhập để soạn bài")
+    @QueueEffects
     @Test fun largeNewTitleLeavesCloseReachable() = checkTitle("thread", "Tạo nội dung")
+    @QueueEffects
     @Test fun largeReplyTitleLeavesCloseReachable() = checkTitle("reply", "Chủ đề #123")
 
     private fun checkTitle(kind: String, title: String) {
