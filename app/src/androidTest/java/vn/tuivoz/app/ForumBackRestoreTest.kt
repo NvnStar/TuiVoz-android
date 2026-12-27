@@ -38,7 +38,7 @@ class ForumBackRestoreTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TuiVozApplication
 
     private fun awaitText(text: String, substring: Boolean = false) {
-        compose.waitUntil(8_000) { compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("Text appears: $text", 8_000) { compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun withCleanPreferences(mode: String = "manual", motion: String = "off", test: () -> Unit) {
@@ -275,12 +275,14 @@ class ForumBackRestoreTest {
         }
     }
 
-    @Test fun bottomClearsPreviousBadgeImmediately() = checkBadgeReset(599)
-    @Test fun railClearsPreviousBadgeImmediately() = checkBadgeReset(600)
-    @Test fun accountRefreshClearsBeforeGenerationChange() = checkBadgeReset(600, early = true)
-    @Test fun bottomAccountRefreshClearsBeforeGenerationChange() = checkBadgeReset(599, early = true)
+    @Test fun bottomClearsPreviousBadgeImmediately() = checkBadgeReset(rail = false)
+    @Test fun railClearsPreviousBadgeImmediately() = checkBadgeReset(rail = true)
+    @Test fun accountRefreshClearsBeforeGenerationChange() = checkBadgeReset(rail = true, early = true)
+    @Test fun bottomAccountRefreshClearsBeforeGenerationChange() = checkBadgeReset(rail = false, early = true)
 
-    private fun checkBadgeReset(width: Int, early: Boolean = false) = withCleanPreferences(motion = "standard") {
+    private fun checkBadgeReset(rail: Boolean, early: Boolean = false) = withCleanPreferences(motion = "standard") {
+        // On the 320 px emulator, TestViewport rounds 600 dp just below the rail breakpoint.
+        val width = if (rail) 601.dp else 599.dp
         val revision = mutableIntStateOf(0)
         val user = java.util.concurrent.atomic.AtomicInteger(1)
         val release = java.util.concurrent.CountDownLatch(1)
@@ -314,36 +316,45 @@ class ForumBackRestoreTest {
                 compose.setContent {
                     androidx.compose.runtime.CompositionLocalProvider(LocalEndpointServices provides services) {
                         TuiVozTheme {
-                            TestViewport(width.dp, 720.dp) {
+                            TestViewport(width, 720.dp) {
                                 TuiVozApp(null, repositoryOverride = fixture.repository, authRevision = revision.intValue)
                             }
                         }
                     }
                 }
                 awaitText("Bài mới")
+                val refresh = compose.onNodeWithText("Tải lại tài khoản")
                 if (early) {
                     compose.onNodeWithContentDescription("Tài khoản").performClick()
                     awaitText("User1")
+                    // Finish scrolling the button above the bottom bar before pausing the clock.
+                    refresh.performScrollTo().assertIsDisplayed().assertIsEnabled()
                 } else {
                     compose.onNodeWithText("Bài mới").performClick()
                     awaitText("Chủ đề 1")
                 }
                 val old = compose.onNodeWithText("99+", useUnmergedTree = true)
                 old.assertExists()
+                val home = compose.onNodeWithContentDescription("Diễn đàn").fetchSemanticsNode().boundsInRoot
+                val inbox = compose.onNodeWithContentDescription("Hộp thư").fetchSemanticsNode().boundsInRoot
+                assertEquals("Navigation rail", rail, home.bottom <= inbox.top)
                 compose.mainClock.autoAdvance = false
                 user.set(2)
-                if (early) compose.onNodeWithText("Tải lại tài khoản").performClick()
+                if (early) refresh.performClick()
                 else compose.runOnIdle { revision.intValue++ }
-                compose.waitUntil(8000) {
+                compose.waitUntil("Previous account's unread count clears", 8_000) {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodes(hasStateDescription("123 chưa đọc")).fetchSemanticsNodes().isEmpty()
                 }
                 old.assertDoesNotExist()
-                compose.waitUntil(8000) { compose.mainClock.advanceTimeByFrame(); pending.count == 0L }
+                compose.waitUntil("New account request is pending", 8_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    pending.count == 0L
+                }
                 compose.mainClock.advanceTimeBy(500)
                 old.assertDoesNotExist()
                 release.countDown()
-                compose.waitUntil(8000) {
+                compose.waitUntil("New account's unread count appears", 8_000) {
                     compose.runOnUiThread { compose.mainClock.advanceTimeByFrame() }
                     compose.onAllNodes(hasStateDescription("7 chưa đọc")).fetchSemanticsNodes().isNotEmpty()
                 }
@@ -354,7 +365,7 @@ class ForumBackRestoreTest {
                 current.assertExists()
                 newUnread.set(0)
                 compose.runOnIdle { revision.intValue++ }
-                compose.waitUntil(8000) {
+                compose.waitUntil("New account's unread count clears", 8_000) {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodes(hasStateDescription("7 chưa đọc")).fetchSemanticsNodes().isEmpty()
                 }
