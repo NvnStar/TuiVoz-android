@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.remember
 import vn.tuivoz.app.ui.theme.pressGlyph
+import vn.tuivoz.app.ui.theme.checkmarkMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -101,7 +102,8 @@ internal fun ActionRow(
             selected != null -> Icon(
                 Icons.Default.Check,
                 contentDescription = null,
-                tint = if (selected) palette.accent else Color.Transparent
+                modifier = Modifier.checkmarkMotion(selected),
+                tint = palette.accent
             )
             showChevron -> Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -143,7 +145,8 @@ internal fun ActionMenuItem(
         },
         leadingIcon = { Icon(icon, contentDescription = null, tint = tint) },
         trailingIcon = if (selected != null) ({
-            if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = palette.accent)
+            Icon(Icons.Default.Check, contentDescription = null,
+                modifier = Modifier.checkmarkMotion(selected), tint = palette.accent)
         }) else null,
         enabled = enabled,
         onClick = onClick,

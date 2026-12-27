@@ -51,6 +51,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.graphics.toArgb
+import vn.tuivoz.app.ui.forumTopInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.requiredWidth
@@ -1314,6 +1316,181 @@ class AdaptiveNavigationTest {
 }
 
 class AppNavigationTest {
+    private val geometryMode = InstrumentationRegistry.getArguments().getString("geometryMode", "off")
+    private val geometryTheme = InstrumentationRegistry.getArguments().getString("geometryTheme", "light")
+    @Test fun transientStatusDoesNotStackWithCaptionOrCutout() {
+        val status = mutableStateOf(0)
+        val confirmed = mutableStateOf(true)
+        var measured = emptyList<Int>()
+        compose.activityRule.scenario.onActivity { activity -> activity.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            measured = listOf(true, false).map { beside ->
+                forumTopInsets(confirmed.value, beside, WindowInsets(top = maxOf(18, status.value)),
+                    WindowInsets(top = 8), WindowInsets(top = 12), WindowInsets(top = 18), WindowInsets(0))
+                    .getTop(density)
+            }
+        } }
+        for (top in listOf(0, 24, 0, 24)) {
+            compose.runOnIdle { status.value = top }
+            compose.runOnIdle { assertEquals(listOf(12, 18), measured) }
+        }
+        compose.runOnIdle { confirmed.value = false }
+        compose.runOnIdle { assertEquals(listOf(24, 24), measured) }
+    }
+
+    private fun verifyReturnFrames(anchor: SemanticsNodeInteraction, viewport: SemanticsNodeInteraction,
+        control: SemanticsNodeInteraction, bandHeight: Int, reveal: Boolean = true) {
+        val scenario = compose.activityRule.scenario
+        val activity = compose.activity
+        val decor = activity.window.decorView
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            automation.executeShellCommand(command)).use { it.readBytes() }
+        val nodes = listOfNotNull(viewport, anchor, control.takeIf { it.isDisplayed() })
+        fun coordinates() = nodes.map { it.fetchSemanticsNode().layoutInfo.coordinates }
+        var coords = coordinates()
+        fun geometry(): List<Float>? {
+            if (coords.any { !it.isAttached }) return null
+            val points = coords.map { it.localToWindow(Offset.Zero) }
+            return points.flatMap { listOf(it.x, it.y) } + (points[0].y + coords[0].size.height) + (points[1].y - points[0].y)
+        }
+        val initial = compose.runOnIdle { requireNotNull(geometry()) }
+        val frames = mutableListOf<List<Float>>()
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            android.util.Log.i("ReaderGeometry", "${android.os.SystemClock.uptimeMillis()} $event")
+        }
+        val listener = android.view.ViewTreeObserver.OnPreDrawListener {
+            val sample = geometry()
+            val insets = ViewCompat.getRootWindowInsets(decor)
+            android.util.Log.i("ReaderGeometry", "${android.os.SystemClock.uptimeMillis()} draw=$sample focus=${decor.hasWindowFocus()} " +
+                "status=${insets?.getInsets(WindowInsetsCompat.Type.statusBars())} caption=${insets?.getInsets(WindowInsetsCompat.Type.captionBar())} " +
+                "cutout=${insets?.displayCutout} nav=${insets?.getInsets(WindowInsetsCompat.Type.navigationBars())} ime=${insets?.getInsets(WindowInsetsCompat.Type.ime())}")
+            if (sample != null && activity.lifecycle.currentState == Lifecycle.State.RESUMED) frames.add(sample)
+            true
+        }
+        fun band(): IntArray {
+            val screen = requireNotNull(automation.takeScreenshot())
+            return try { IntArray(screen.width * bandHeight).also {
+                screen.getPixels(it, 0, screen.width, 0, 0, screen.width, bandHeight)
+            } } finally { screen.recycle() }
+        }
+        fun checkReturn(label: String) {
+            compose.waitForIdle()
+            val current = coordinates()
+            compose.runOnIdle {
+                coords = current
+                frames.add(requireNotNull(geometry()))
+                frames.forEach { frame -> initial.zip(frame).forEach { (a, b) ->
+                    assertEquals("$label: $initial -> $frame", a, b, 1f)
+                } }
+                frames.clear()
+            }
+            val root = compose.onRoot().captureToImage().toPixelMap()
+            val palette = when (geometryTheme) {
+                "dark" -> vn.tuivoz.app.ui.theme.darkPalette
+                "amoled" -> vn.tuivoz.app.ui.theme.amoledPalette
+                else -> vn.tuivoz.app.ui.theme.lightPalette
+            }
+            val expected = if (reveal) palette.header else palette.content
+            fun matches(a: Int, b: Int) = listOf(0, 8, 16).all { shift ->
+                kotlin.math.abs(((a ushr shift) and 255) - ((b ushr shift) and 255)) <= 3
+            }
+            val patches = (2 until root.width - 2 step 4).filter { x ->
+                (1..3).all { y -> matches(root[x, y].toArgb(), expected.toArgb()) }
+            }
+            assertTrue("$label: expected $expected along top edge", patches.size >= 3)
+            var display = band()
+            compose.waitUntil("$label: settled display matches Compose", 5000) {
+                display = band()
+                patches.all { x -> matches(root[x, 2].toArgb(), display[x + 2 * decor.width]) }
+            }
+            val x = root.width / 4
+            android.util.Log.i("ReaderGeometry", "$label window=${root.width}x${root.height} root=${root[x, 2]} display=${display[x + 2 * decor.width].toUInt().toString(16)}")
+            if (InstrumentationRegistry.getArguments().getString("savedCapture") == "true" &&
+                label in setOf("before", "dismissed", "Overview")) {
+                // Disposable AVD only. Read only the new System UI capture of this synthetic fixture.
+                val directory = "/sdcard/Pictures/Screenshots"
+                fun captures() = shell("ls $directory").decodeToString().lines()
+                    .filter { it.matches(Regex("Screenshot_[A-Za-z0-9_.-]+\\.png")) }.toSet()
+                val prior = captures()
+                shell("input keyevent KEYCODE_SYSRQ")
+                var saved: android.graphics.Bitmap? = null
+                compose.waitUntil("System UI saved screenshot", 8000) {
+                    val name = (captures() - prior).singleOrNull() ?: return@waitUntil false
+                    val bytes = shell("cat $directory/$name")
+                    saved = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    saved != null
+                }
+                val bitmap = requireNotNull(saved)
+                try {
+                    assertEquals(root.width, bitmap.width)
+                    assertEquals(root.height, bitmap.height)
+                    for (y in 0 until bandHeight) {
+                        val flat = patches.filter { column ->
+                            (column - 1..column + 1).all { matches(root[it, y].toArgb(), expected.toArgb()) }
+                        }
+                        assertTrue("$label: background samples at y=$y", flat.size >= 3)
+                        for (column in flat) {
+                            assertTrue("$label saved ($column,$y)", matches(expected.toArgb(), bitmap.getPixel(column, y)))
+                        }
+                    }
+                } finally { bitmap.recycle() }
+                compose.waitUntil(8000) { automation.rootInActiveWindow?.packageName == activity.packageName }
+            }
+        }
+        compose.runOnIdle {
+            activity.lifecycle.addObserver(observer)
+            decor.viewTreeObserver.addOnPreDrawListener(listener)
+        }
+        try {
+            checkReturn("before")
+            val overview = InstrumentationRegistry.getArguments().getString("overview") == "true"
+            val cycles = if (overview && geometryMode == "standard") 3 else 1
+            if (reveal) repeat(cycles) {
+                val before = band()
+                val x = decor.width / 2
+                val target = bandHeight * 3
+                shell("input swipe $x 0 $x $target 250")
+                compose.waitUntil(2500) { !before.contentEquals(band()) }
+                compose.waitUntil(8000) { before.contentEquals(band()) }
+                checkReturn("dismissed")
+            }
+            for (state in listOf(Lifecycle.State.STARTED, Lifecycle.State.CREATED)) {
+                scenario.moveToState(state)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                checkReturn("from $state")
+            }
+            // Opt in on the disposable gesture AVD: launcher geometry is device-specific.
+            if (overview) repeat(cycles) {
+                fun focused() = compose.runOnUiThread { decor.hasWindowFocus() }
+                shell("cmd statusbar expand-notifications")
+                try {
+                    compose.waitUntil(5000) { !focused() }
+                } finally { shell("cmd statusbar collapse") }
+                compose.waitUntil(5000) { focused() }
+                checkReturn("shade")
+                shell("input keyevent KEYCODE_APP_SWITCH")
+                compose.waitUntil(5000) { !focused() }
+                automation.waitForIdle(500, 5000)
+                val card = requireNotNull(automation.takeScreenshot())
+                try {
+                    val center = card.width / 2
+                    val samples = (0 until card.height / 3 step 4).map { card.getPixel(center, it).toUInt().toString(16) }
+                    android.util.Log.i("ReaderGeometry", "Overview center column every 4px: $samples")
+                } finally { card.recycle() }
+                shell("input tap ${decor.width / 2} ${decor.height / 2}")
+                compose.waitUntil(5000) { focused() }
+                assertTrue(activity === compose.activity)
+                checkReturn("Overview")
+            }
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                decor.viewTreeObserver.removeOnPreDrawListener(listener)
+                activity.lifecycle.removeObserver(observer)
+            }
+        }
+    }
+
     @Test fun fullscreenViewportGeometry() {
         val scenario = compose.activityRule.scenario
         val app = compose.activity.application as TuiVozApplication
@@ -1349,7 +1526,7 @@ class AppNavigationTest {
                     var shown = emptyList<Rect>()
                     for (hide in listOf(false, true)) {
                         runBlocking { app.preferences.update { it.copy(settings = original.copy(
-                            hideStatusBar = hide, autoHideTopBar = autoHide, motion = "off")) } }
+                            hideStatusBar = hide, autoHideTopBar = autoHide, motion = geometryMode, appearance = geometryTheme, color = "voz")) } }
                         compose.waitUntil(5000) {
                             var matches = false
                             scenario.onActivity {
@@ -1414,7 +1591,7 @@ class AppNavigationTest {
                                 assertFalse("$label intersects $obstruction", action.overlaps(obstruction))
                             }
                         }
-                        if (hide && !autoHide && clearWindow && shownStatusTop > 0) {
+                        if (hide && clearWindow && shownStatusTop > 0) {
                             val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
                             fun topBand(): IntArray {
                                 val screen = requireNotNull(automation.takeScreenshot())
@@ -1439,6 +1616,7 @@ class AppNavigationTest {
                             assertEquals(expanded, bounds(list))
                             assertEquals(navigationBounds, bounds(bottom))
                             assertEquals(headingBounds, bounds(heading))
+                            compose.waitUntil(8000) { before.contentEquals(topBand()) }
                             android.util.Log.i("ReaderGeometry", "Transient reveal changed $changed pixels with the same heading, viewport and bottom bounds")
                         }
                         list.performTouchInput { swipeUp(durationMillis = 500) }
@@ -1449,6 +1627,10 @@ class AppNavigationTest {
                              bottom.assertDoesNotExist()
                              pager.assertDoesNotExist()
                              if (hide) assertEquals(supportedTop.toFloat(), collapsed.top, tolerance)
+                             if (hide && clearWindow && shownStatusTop > 0) {
+                                 val row = compose.onAllNodes(hasText("Chủ đề mẫu ", substring = true))[1]
+                                 verifyReturnFrames(row, list, bottom, shownStatusTop, reveal = false)
+                             }
                              if (clearWindow) assertEquals(with(compose.density) { 56.dp.toPx() }, expanded.top - collapsed.top, tolerance)
                              assertEquals(navigationBounds.height + pagerBounds.height, collapsed.bottom - expanded.bottom, tolerance)
                              scenario.onActivity { activity ->
@@ -1491,6 +1673,7 @@ class AppNavigationTest {
                 assertEquals(bounds(back).center.y, bounds(forumName).center.y, tolerance)
                 val strip = compose.onNodeWithContentDescription("Bài tiếp theo")
                 val readerBottom = bounds(strip)
+                if (clearWindow && shownStatusTop > 0) verifyReturnFrames(readerTitle, list, strip, shownStatusTop, reveal = true)
                 for (cutout in topCutouts) {
                     val obstruction = Rect(cutout.left.toFloat(), cutout.top.toFloat(), cutout.right.toFloat(), cutout.bottom.toFloat())
                     for (control in listOf(readerTitle, forumName, back,
@@ -1502,6 +1685,8 @@ class AppNavigationTest {
                 readerTitle.assertDoesNotExist()
                 assertEquals(supportedTop.toFloat(), bounds(list).top, tolerance)
                 strip.assertDoesNotExist()
+                if (clearWindow && shownStatusTop > 0) verifyReturnFrames(
+                    compose.onNodeWithText("Bài viết mẫu", substring = true), list, strip, shownStatusTop, reveal = false)
                 list.performTouchInput { swipeDown(durationMillis = 500) }
                 readerTitle.assertIsDisplayed()
                 compose.waitForIdle()

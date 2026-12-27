@@ -58,6 +58,36 @@ class ForumMotionTest {
         assertNull(tracker.intentFor(1))
     }
 
+    @Test fun selectionSettlementAndPolicyEndpoints() {
+        assertEquals(listOf(200, 80, 0), ForumMotion.entries.map { it.selectionDurationMillis(200) })
+        assertEquals(listOf(180, 80, 0), ForumMotion.entries.map { it.selectionDurationMillis(180) })
+        assertEquals(120, ForumMotion.Standard.settlementMillis(complete = true, progress = 0f))
+        assertEquals(90, ForumMotion.Standard.settlementMillis(complete = true, progress = .25f))
+        assertEquals(35, ForumMotion.Standard.settlementMillis(complete = false, progress = .25f))
+        assertEquals(140, ForumMotion.Standard.settlementMillis(complete = false, progress = 1f))
+        assertEquals(80, ForumMotion.Minimal.settlementMillis(complete = true, progress = 0f))
+        assertEquals(60, ForumMotion.Minimal.settlementMillis(complete = true, progress = .25f))
+        assertEquals(20, ForumMotion.Minimal.settlementMillis(complete = false, progress = .25f))
+        assertEquals(0, ForumMotion.Off.settlementMillis(complete = true, progress = 0f))
+        assertEquals(0, ForumMotion.Standard.settlementMillis(complete = true, progress = 2f))
+        assertEquals(0, ForumMotion.Standard.settlementMillis(complete = false, progress = -1f))
+    }
+
+    @Test fun unchangedEarlierPageNeedsNoEntranceAfterPendingRequest() {
+        val state = PageMotionState()
+        state.commit(0)
+        state.select(0, 2)
+        state.select(2, 0)
+        assertNull(state.intentFor(0))
+        state.request(2)
+        state.request(0)
+        assertNull(state.intentFor(0))
+        state.request(2)
+        state.select(0, 1)
+        assertNull(state.intentFor(2))
+        assertEquals(PageMotionIntent(1, 1), state.intentFor(1))
+    }
+
     @Test fun pageDirectionMirrorsInRtl() {
         val later = PageMotionIntent(2, 1)
         val earlier = PageMotionIntent(1, -1)

@@ -4,12 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -19,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import vn.tuivoz.app.ui.theme.LocalDisplayPreferences
+import vn.tuivoz.app.ui.theme.LocalForumMotion
 import vn.tuivoz.app.ui.theme.LocalForumPalette
 
 internal enum class SkeletonKind { Tree, Threads, Posts, Identity, Reader }
@@ -104,6 +108,22 @@ internal fun LoadingSkeleton(kind: SkeletonKind, modifier: Modifier = Modifier, 
             }
         }
     }
+}
+
+/** Retained-content progress drawn over existing rows; it never consumes layout height. */
+@Composable
+internal fun RetainedProgress(visible: Boolean, modifier: Modifier = Modifier) {
+    val motion = LocalForumMotion.current
+    val target = if (visible) 1f else 0f
+    val presence = androidx.compose.runtime.key(motion) {
+        if (motion.enabled) animateFloatAsState(target, motion.progressSpec(visible), label = "Retained progress") else null
+    }
+    if (!visible && (presence == null || presence.value <= 0f)) return
+    LinearProgressIndicator(modifier.fillMaxWidth().graphicsLayer {
+        val shown = presence?.value ?: target
+        translationY = if (motion.standard) -4.dp.toPx() * (1f - shown) else 0f
+        alpha = shown
+    }.then(if (visible) Modifier else Modifier.clearAndSetSemantics {}))
 }
 
 @Composable

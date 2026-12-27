@@ -34,6 +34,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -54,6 +55,8 @@ import vn.tuivoz.app.ui.theme.ForumMotion
 import vn.tuivoz.app.ui.theme.LocalForumMotion
 import vn.tuivoz.app.ui.theme.LocalForumPalette
 import vn.tuivoz.app.ui.theme.detailChangeMotion
+import vn.tuivoz.app.ui.theme.ROOT_DURATION_MS
+import vn.tuivoz.app.ui.theme.rootTravel
 import vn.tuivoz.app.data.preferences.PrivateBackup
 import vn.tuivoz.app.data.cache.CacheKind
 import vn.tuivoz.app.data.preferences.ForumHomePreferences
@@ -125,7 +128,7 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
     val activation = LocalEndpointServices.current?.activation ?: repository.origin.namespace
     val observedPreferences by (context.applicationContext as TuiVozApplication).preferences.backup.collectAsState(initial = null)
     val preferences = observedPreferences ?: PrivateBackup()
-    StatusBarVisibility(observedPreferences?.settings?.hideStatusBar)
+    val confirmedFullscreen = rememberStatusBarVisibility(observedPreferences?.settings?.hideStatusBar)
     val lifecycleOwner = LocalLifecycleOwner.current
     val nav = rememberNavController()
     val sectionState = rememberSaveableStateHolder()
@@ -534,7 +537,8 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         var activeBarColors by remember { mutableStateOf<Pair<Color, Color>?>(null) }
         ForumSystemBarIcons(activeBarColors?.first ?: palette.header, activeBarColors?.second ?: palette.canvas)
-        val showLatestGear = maxWidth >= 360.dp
+        val availableWidth = maxWidth
+        val showLatestGear = availableWidth >= 360.dp
         val currentSectionKey = "$accountGeneration:$activeSection"
         SideEffect {
             if (currentSectionKey !in knownSectionKeys) {
@@ -563,10 +567,11 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
                 selectRoot(FORUMS_SECTION_KEY, animate = false)
             }
         }
-        val selectedDestination = destinations.firstOrNull { destination ->
-            destination.key == activeSection ||
-                (destination.isHome && activeSection == LATEST_SECTION_KEY)
+        fun selectedFor(section: String) = destinations.firstOrNull { destination ->
+            destination.key == section ||
+                (destination.isHome && section == LATEST_SECTION_KEY)
         } ?: destinations.firstOrNull { it.isHome } ?: destinations.first()
+        val selectedDestination = selectedFor(activeSection)
         val selectDestination: (ForumDestination) -> Unit = { destination ->
             when {
                 destination.loading || destination.unavailable -> {
@@ -581,33 +586,59 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
                 else -> selectRoot(destination.key, reset = true)
             }
         }
-        @Composable fun Destinations(wide: Boolean, moving: Boolean = false) {
+        val railTopInsets = forumTopInsets(confirmedFullscreen, false)
+        val phoneProgress = key(motionScope, accountChanging) {
+            if (wideWindow || accountChanging || !navigationMotion.standard) emptyMap()
+            else destinations.associate { destination ->
+                destination.key to key(destination.key) {
+                    androidx.compose.animation.core.animateFloatAsState(
+                        if (destination == selectedDestination) 1f else 0f,
+                        vn.tuivoz.app.ui.theme.glyphSpring, label = "Phone selection")
+                }
+            }
+        }
+        @Composable fun Destinations(wide: Boolean, moving: Boolean = false, section: String = activeSection, passive: Boolean = false) {
+            val selectedDestination = selectedFor(section)
+            val select: (ForumDestination) -> Unit = { destination ->
+                if (!passive) selectDestination(destination)
+            }
             key(motionScope, accountChanging) {
-                CompositionLocalProvider(LocalForumMotion provides if (accountChanging) ForumMotion.Off else navigationMotion) {
-                    ForumDestinationNavigation(destinations, selectedDestination, selectDestination, wide,
+                CompositionLocalProvider(LocalForumMotion provides
+                    if (accountChanging || passive) ForumMotion.Off else navigationMotion) {
+                    ForumDestinationNavigation(destinations, selectedDestination, select, wide,
                         modifier = if (wide) Modifier.avoidForumCutout()
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)) else Modifier,
-                        unreadCount = unreadAlerts + unreadConversations, moving = moving)
+                            .windowInsetsPadding(railTopInsets.only(WindowInsetsSides.Top)) else Modifier,
+                        unreadCount = unreadAlerts + unreadConversations, moving = moving,
+                        selectionProgress = if (passive) emptyMap() else phoneProgress)
                 }
             }
         }
 
-        @Composable fun EntryFrame(entry: NavBackStackEntry, content: @Composable () -> Unit) {
+        @Composable fun EntryFrame(entry: NavBackStackEntry, renderedSection: String = activeSection,
+            passive: Boolean = false, bodyMotion: Modifier = Modifier, content: @Composable () -> Unit) {
             val route = entry.destination.route
-            val isCurrent = current?.id == entry.id
+            val isCurrent = !passive && current?.id == entry.id
             val lifecycle by entry.lifecycle.currentStateAsState()
             val active = isCurrent && lifecycle == Lifecycle.State.RESUMED
             val entryGeneration = remember(entry) { accountGeneration }
+            val section = renderedSection
             val reader = route == "thread/{id}?page={page}&post={post}" || route == "post/{id}"
             val composing = route == "compose/{kind}/{destination}"
             val showNavigation = !composing && !imeVisible
             val root = route == FORUMS_SECTION_KEY
-            val rootHeader = showNavigation && root && !activeSection.startsWith(BOARD_SECTION_PREFIX)
+            val rootHeader = showNavigation && root && !section.startsWith(BOARD_SECTION_PREFIX)
             val pushedForum = route == "forum/{id}?page={page}"
             val linkedNavigation = root || pushedForum
-            var split by remember(entry, if (root) activeSection else null) { mutableStateOf(false) }
-            val headerState = rememberForumHeader(entry.id, if (root) activeSection else null,
-                accountGeneration, if (root) sectionReset else 0L, if (root) rootRequestId else 0L,
+            val renderedReset = when (section) {
+                LATEST_SECTION_KEY -> latestReset
+                INBOX_SECTION_KEY -> inboxReset
+                FORUMS_SECTION_KEY -> forumsReset
+                else -> boardResets[section] ?: 0L
+            }
+            var split by remember(entry, if (root) section else null) { mutableStateOf(false) }
+            val headerState = rememberForumHeader(entry.id, if (root) section else null,
+                accountGeneration, if (root) renderedReset else 0L,
+                if (root && section == activeSection) rootRequestId else 0L,
                 pinned = !preferences.settings.autoHideTopBar || split)
             var headerVisible by rememberSaveable(entry.id) { mutableStateOf(true) }
             val statusBackground = if (root && showNavigation && headerState.visible ||
@@ -615,19 +646,17 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
             val bottomBackground = if (showNavigation && !reader && !wideWindow &&
                 (!linkedNavigation || headerState.visible)) palette.content else palette.canvas
             SideEffect { if (isCurrent) activeBarColors = statusBackground to bottomBackground }
-            val drawsBesideCutout = preferences.settings.hideStatusBar &&
-                (reader || pushedForum || root && activeSection != INBOX_SECTION_KEY)
-            val topInsets = if (drawsBesideCutout) {
-                WindowInsets.statusBars.union(WindowInsets.captionBar).union(WindowInsets.waterfall)
-            } else WindowInsets.safeDrawing
+            val drawsBesideCutout = confirmedFullscreen &&
+                (reader || pushedForum || root && section != INBOX_SECTION_KEY)
+            val topInsets = forumTopInsets(confirmedFullscreen, drawsBesideCutout)
             val interaction = if (isCurrent) Modifier else Modifier.inactiveLayer()
             Box(Modifier.fillMaxSize().then(interaction).observeHeaderFocus(headerState)
                 .background(statusBackground).windowInsetsPadding(topInsets.only(WindowInsetsSides.Top))) {
               if (isCurrent || entryGeneration == accountGeneration) {
                 CompositionLocalProvider(
                     LocalEntryActive provides active,
-                    LocalReaderHandoff provides remember(entry) { { history ->
-                        if (nav.currentBackStackEntry == entry) {
+                    LocalReaderHandoff provides remember(entry, active) { { history ->
+                        if (active && nav.currentBackStackEntry == entry) {
                             nav.navigate("thread/${history.current.thread}?page=${history.current.page}&post=0")
                             nav.currentBackStackEntry?.savedStateHandle?.set("readerHandoff",
                                 androidx.core.os.bundleOf("positions" to history.encode()))
@@ -642,7 +671,7 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
                     } },
                     LocalEntryIsCurrent provides isCurrent,
                     LocalEntryChrome provides EntryChrome(headerState, { split = it }, { headerVisible = it }),
-                    LocalForumMotion provides navigationMotion
+                    LocalForumMotion provides if (passive) ForumMotion.Off else navigationMotion
                 ) {
                   Scaffold(
             containerColor = palette.canvas,
@@ -650,29 +679,27 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
             topBar = {
             if (rootHeader || (showNavigation && !reader && banners.isNotEmpty())) Column {
                 if (rootHeader) CollapsibleForumHeader(headerState) { ForumTopBar(
-                    title = when (activeSection) {
+                    title = when (section) {
                         FORUMS_SECTION_KEY -> "TuiVoz"
                         LATEST_SECTION_KEY -> "Bài mới"
                         INBOX_SECTION_KEY -> "Hộp thư"
-                        else -> selectedDestination.title
+                        else -> selectedFor(section).title
                     },
-                    onUp = if (activeSection == LATEST_SECTION_KEY) ({ selectRoot(FORUMS_SECTION_KEY) }) else null,
-                    onSearch = ({
-                        nav.navigate("search") { launchSingleTop = true }
-                    }),
-                    onAccount = { nav.navigate("account") { launchSingleTop = true } },
-                    onSettings = if (activeSection != LATEST_SECTION_KEY || showLatestGear) ({
-                        nav.navigate("settings") { launchSingleTop = true }
+                    onUp = if (section == LATEST_SECTION_KEY) ({ if (active) selectRoot(FORUMS_SECTION_KEY) }) else null,
+                    onSearch = { if (active) nav.navigate("search") { launchSingleTop = true } },
+                    onAccount = { if (active) nav.navigate("account") { launchSingleTop = true } },
+                    onSettings = if (section != LATEST_SECTION_KEY || showLatestGear) ({
+                        if (active) nav.navigate("settings") { launchSingleTop = true }
                     }) else null,
                     gutter = if (wideWindow) 16.dp else 12.dp,
-                    showMark = activeSection == FORUMS_SECTION_KEY && !wideWindow,
+                    showMark = section == FORUMS_SECTION_KEY && !wideWindow,
                     actions = {
-                        if (activeSection == LATEST_SECTION_KEY && wideWindow) {
+                        if (active && section == LATEST_SECTION_KEY && wideWindow) {
                             ForumIconButton("Làm mới danh sách", Icons.Default.Refresh) { latestRefresh++ }
                         }
                     }
                 ) }
-                 if (showNavigation && !reader && banners.isNotEmpty()) Box(Modifier.avoidForumCutout()) {
+                 if (isCurrent && showNavigation && !reader && banners.isNotEmpty()) Box(Modifier.avoidForumCutout()) {
                      UnreadQueue(banners) { nav.navigate(it) }
                  }
             }
@@ -682,13 +709,13 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
                      Box(Modifier.background(bottomBackground)
                          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
                          ForumBarSlot(headerState, bottom = true) {
-                             Destinations(wide = false, moving = true)
+                             Destinations(wide = false, moving = true, section = section, passive = passive)
                          }
                      }
-                 } else Destinations(wide = false)
+                 } else Destinations(wide = false, section = section, passive = passive)
              }
                    }) { padding ->
-                        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).then(bodyMotion)) {
                            content()
                        }
                   }
@@ -733,15 +760,19 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
                 popEnterTransition = { navigationMotion.enter(this, pop = true) },
                 popExitTransition = { navigationMotion.exit(this, pop = true, vertical = initialState.destination.route == "compose/{kind}/{destination}") }
             ) {
-                 framed("forums") { entry ->
+                 composable("forums") { entry ->
+                   CompositionLocalProvider(LocalForumMotion provides navigationMotion) {
+                    val lifecycle by entry.lifecycle.currentStateAsState()
+                    val currentRoot = current == entry && lifecycle == Lifecycle.State.RESUMED
+                    val feedback = Modifier.detailChangeMotion(currentSectionKey, rootTravel, sectionDirection, ROOT_DURATION_MS)
                     val source = activeSection
-                    val preview = rememberBackPreview(listOf(entry, repository, accountGeneration, source, wideWindow, paneGeneration),
-                        LocalEntryIsCurrent.current && source != FORUMS_SECTION_KEY && !accountChanging) { previewed ->
+                    val preview = rememberBackPreview(listOf(entry, repository, accountGeneration, source, availableWidth, paneGeneration),
+                        currentRoot && source != FORUMS_SECTION_KEY && !accountChanging) { previewed ->
                         if (nav.currentBackStackEntry == entry && activeSection == source)
                             selectRoot(FORUMS_SECTION_KEY, animate = !previewed)
                     }
                     @Composable fun Section(section: String, passive: Boolean) {
-                        val chrome = if (passive) EntryChrome(rememberForumHeader("passive"), {}, {}) else LocalEntryChrome.current
+                        val chrome = LocalEntryChrome.current
                         when {
                             section == INBOX_SECTION_KEY -> AdaptiveDestination(repository, "alerts", accountKey = accountGeneration.toLong(),
                                 alertReads = alertReads, inboxActive = {
@@ -810,10 +841,15 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
                             }
                         }
                     }
-                    BackLayers(preview, source, FORUMS_SECTION_KEY, Modifier.fillMaxSize()
-                        .detailChangeMotion(currentSectionKey, 28.dp, sectionDirection, 220)) { section, passive ->
-                        sectionState.SaveableStateProvider("$accountGeneration:$section") { Section(section, passive) }
+                    BackLayers(preview, source, FORUMS_SECTION_KEY, Modifier.fillMaxSize()) { section, passive ->
+                        sectionState.SaveableStateProvider("$accountGeneration:$section") {
+                            EntryFrame(entry, renderedSection = section, passive = passive,
+                                bodyMotion = if (passive) Modifier else feedback) {
+                                Section(section, passive)
+                            }
+                        }
                     }
+                   }
                 }
                  framed("forum/{id}?page={page}", arguments = listOf(navArgument("id") { type = NavType.LongType }, navArgument("page") { type = NavType.IntType; defaultValue = 1 })) { entry ->
                       val chrome = LocalEntryChrome.current
@@ -939,13 +975,27 @@ private val LocalEntryChrome = staticCompositionLocalOf<EntryChrome> { error("Mi
 }
 
 @Composable
-private fun StatusBarVisibility(hide: Boolean?) {
+internal fun forumTopInsets(confirmed: Boolean, besideCutout: Boolean,
+    safe: WindowInsets = WindowInsets.safeDrawing, caption: WindowInsets = WindowInsets.captionBar,
+    waterfall: WindowInsets = WindowInsets.waterfall, cutout: WindowInsets = WindowInsets.displayCutout,
+    navigation: WindowInsets = WindowInsets.navigationBars): WindowInsets {
+    if (!confirmed) return safe.only(WindowInsetsSides.Top)
+    val protection = caption.union(waterfall).union(navigation)
+    return (if (besideCutout) protection else protection.union(cutout)).only(WindowInsetsSides.Top)
+}
+
+@Composable
+private fun rememberStatusBarVisibility(hide: Boolean?): Boolean {
     val view = LocalView.current
-    val window = LocalActivity.current?.window ?: return
+    val activity = LocalActivity.current ?: return false
+    val window = activity.window
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val windowed = activity.isInMultiWindowMode || activity.isInPictureInPictureMode
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }
     val originalBehavior = remember(controller) { controller.systemBarsBehavior }
-    DisposableEffect(controller, lifecycle, hide) {
+    var confirmed by remember(window, view, hide, windowed, configuration.orientation) { mutableStateOf(false) }
+    DisposableEffect(controller, lifecycle, hide, window) {
         val statusBars = WindowInsetsCompat.Type.statusBars()
         fun applyPreference() {
             if (hide == true) {
@@ -969,6 +1019,27 @@ private fun StatusBarVisibility(hide: Boolean?) {
             }
         }
     }
+    if (hide == true && !confirmed && !windowed) {
+        DisposableEffect(view, window, configuration.orientation) {
+            val statusBars = WindowInsetsCompat.Type.statusBars()
+            val listener = object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (view.isAttachedToWindow) {
+                        val insets = ViewCompat.getRootWindowInsets(view)
+                        if (insets != null && !insets.isVisible(statusBars) &&
+                            insets.getInsets(statusBars).top == 0) {
+                            confirmed = true
+                            view.viewTreeObserver.removeOnPreDrawListener(this)
+                        }
+                    }
+                    return true
+                }
+            }
+            view.viewTreeObserver.addOnPreDrawListener(listener)
+            onDispose { view.viewTreeObserver.removeOnPreDrawListener(listener) }
+        }
+    }
+    return hide == true && confirmed
 }
 
 @Composable

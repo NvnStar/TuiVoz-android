@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -598,7 +600,8 @@ fun ForumDestinationNavigation(
     wide: Boolean,
     modifier: Modifier = Modifier,
     unreadCount: Int = 0,
-    moving: Boolean = false
+    moving: Boolean = false,
+    selectionProgress: Map<String, androidx.compose.runtime.State<Float>> = emptyMap()
 ) {
     val selectedKey = selectedDestination?.key
     val preferences = LocalDisplayPreferences.current
@@ -620,7 +623,7 @@ fun ForumDestinationNavigation(
         val targetTint = if (selected) palette.accent
             else if (destination.isInbox && unreadCount > 0) palette.unread
             else palette.secondaryText
-        val lift = if (motion.standard) animateFloatAsState(
+        val lift = selectionProgress[destination.key] ?: if (motion.standard) animateFloatAsState(
             if (selected) 1f else 0f, glyphSpring, label = "Destination lift"
         ) else null
         val tint = if (motion.enabled) animateColorAsState(
@@ -649,7 +652,7 @@ fun ForumDestinationNavigation(
              Icon(destination.navigationIcon(iconsOnly), contentDescription = null,
                  modifier = Modifier.graphicsLayer {
                      val progress = lift?.value ?: 0f
-                     val scale = 1f + .12f * progress
+                     val scale = 1f + .08f * progress
                      translationY = -2.dp.toPx() * progress
                      scaleX = scale
                      scaleY = scale
@@ -668,7 +671,8 @@ fun ForumDestinationNavigation(
     @Composable fun DestinationLabel(destination: ForumDestination) {
         Text(destination.label, Modifier.clearAndSetSemantics {}, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
-    if (wide) NavigationRail(modifier = modifier, containerColor = palette.content) {
+    if (wide) NavigationRail(modifier = modifier, containerColor = palette.content,
+        windowInsets = NavigationRailDefaults.windowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) {
         destinations.forEach { destination ->
             NavigationRailItem(isSelected(destination), { onSelected(destination) },
                 modifier = Modifier.destinationSemantics(destination), icon = { IconFor(destination) },

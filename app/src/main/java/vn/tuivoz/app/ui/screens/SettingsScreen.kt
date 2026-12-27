@@ -12,9 +12,7 @@ import vn.tuivoz.app.ui.navigation.inactiveLayer
 import vn.tuivoz.app.ui.navigation.rememberBackPreview
 import vn.tuivoz.app.ui.theme.ForumMotion
 import vn.tuivoz.app.ui.theme.LocalForumMotion
-import vn.tuivoz.app.ui.theme.glyphSpring
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.animateFloatAsState
+import vn.tuivoz.app.ui.theme.checkmarkMotion
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -497,16 +495,8 @@ private data class SettingsNotice(val message: String, val error: Boolean)
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                 leadingIcon = {
                     Box(Modifier.size(18.dp)) {
-                        val motion = LocalForumMotion.current
-                        val target = if (selected == value) 1f else 0f
-                        val progress = if (motion.enabled) animateFloatAsState(target,
-                            if (motion.standard) glyphSpring else motion.effectSpec(), label = "Choice check") else null
-                        Icon(Icons.Default.Check, null, Modifier.fillMaxSize().graphicsLayer {
-                            val amount = progress?.value ?: target
-                            alpha = amount.coerceIn(0f, 1f)
-                            scaleX = if (motion.standard) .8f + .2f * amount else 1f
-                            scaleY = scaleX
-                        })
+                        Icon(Icons.Default.Check, null,
+                            Modifier.fillMaxSize().checkmarkMotion(selected == value))
                     }
                 })
         }

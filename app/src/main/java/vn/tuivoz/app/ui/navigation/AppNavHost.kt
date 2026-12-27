@@ -80,8 +80,8 @@ import vn.tuivoz.app.ui.components.ForumHeaderState
         fun close() { selection = null; readerRequestedPage = null; revision++ }
         val active = LocalEntryActive.current
         var previewClosed by remember { mutableStateOf(false) }
-        val detailPreview = rememberBackPreview(listOf(repository, accountKey, sectionKey, destination, selection, selectionRevision, paneResetGeneration),
-            LocalEntryIsCurrent.current && wide && selection != null) { previewed ->
+        val detailPreview = rememberBackPreview(listOf(repository, accountKey, sectionKey, destination, selection, selectionRevision, paneResetGeneration, maxWidth),
+            active && LocalEntryIsCurrent.current && wide && selection != null) { previewed ->
             previewClosed = previewed
             close()
         }

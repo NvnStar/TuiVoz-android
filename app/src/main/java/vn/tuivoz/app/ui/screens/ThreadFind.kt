@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import vn.tuivoz.app.ui.components.avoidForumCutout
+import vn.tuivoz.app.ui.components.ForumIconButton
 
 internal enum class FindDirection(val step: Int, val label: String) {
     PREVIOUS(-1, "Tìm ở các trang trước"),
@@ -158,17 +159,16 @@ internal fun ThreadFindBar(
                     if (ready && !busy && selected < 0) next?.let { onSelect(it.postId) }
                 }))
             if (find.query.isNotEmpty()) TextButton(onClick = { find.search("") }, Modifier.heightIn(min = 48.dp)) { Text("Xóa") }
-            IconButton(onClick = { keyboard?.hide(); find.close() }, Modifier.size(48.dp)) {
-                Icon(Icons.Default.Close, "Đóng tìm trong chủ đề")
-            }
+            ForumIconButton("Đóng tìm trong chủ đề", Icons.Default.Close,
+                onClick = { keyboard?.hide(); find.close() })
         }
         FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
-            IconButton(onClick = { previous?.let { onSelect(it.postId) } }, enabled = ready && !busy && previous != null) {
-                Icon(Icons.Default.KeyboardArrowUp, "Kết quả trước")
-            }
-            IconButton(onClick = { next?.let { onSelect(it.postId) } }, enabled = ready && !busy && next != null) {
-                Icon(Icons.Default.KeyboardArrowDown, "Kết quả tiếp theo")
-            }
+            ForumIconButton("Kết quả trước", Icons.Default.KeyboardArrowUp,
+                enabled = ready && !busy && previous != null,
+                onClick = { previous?.let { onSelect(it.postId) } })
+            ForumIconButton("Kết quả tiếp theo", Icons.Default.KeyboardArrowDown,
+                enabled = ready && !busy && next != null,
+                onClick = { next?.let { onSelect(it.postId) } })
             val status = when {
                 busy -> "Đang tìm ở trang ${find.scanningPage}…"
                 !queryPresent -> "Trang $page"

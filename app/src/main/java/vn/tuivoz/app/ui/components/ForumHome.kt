@@ -124,9 +124,7 @@ internal fun ForumHomeIntro(
             if (onNewPost != null) FilledTonalButton(onClick = onNewPost,
                 modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Soạn bài") }
-            if (onEdit != null) IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.Edit, contentDescription = "Chỉnh sửa trang diễn đàn")
-            }
+            if (onEdit != null) ForumIconButton("Chỉnh sửa trang diễn đàn", Icons.Default.Edit, onClick = onEdit)
         }
     }
 }

@@ -54,6 +54,8 @@ import vn.tuivoz.app.ui.components.FeedEmptyMessage
 import vn.tuivoz.app.ui.components.FeedPageBar
 import vn.tuivoz.app.ui.components.MemberAvatar
 import vn.tuivoz.app.ui.components.LoadingSkeleton
+import vn.tuivoz.app.ui.components.RetainedProgress
+import vn.tuivoz.app.ui.components.ForumIconButton
 import vn.tuivoz.app.ui.components.SkeletonKind
 import vn.tuivoz.app.ui.components.ReadError
 import vn.tuivoz.app.TuiVozApplication
@@ -356,7 +358,7 @@ private data class InboxRow(
                 }
             }
         }
-          if ((loading || preparing) && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+          RetainedProgress((loading || preparing) && error == null, Modifier.align(Alignment.TopCenter))
          }
          val shownPage = page
          FeedPageBar(shownPage, shownPage, lastPage, loading || preparing && error == null, gutter,
@@ -371,10 +373,7 @@ private data class InboxRow(
                  verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                  InboxSwitcher(tab, ::selectTab, Modifier.weight(1f))
                  if (tab == "conversations" && shortViewport) {
-                     IconButton(onClick = onNew, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                         .semantics { contentDescription = "Tin nhắn mới" }) {
-                         Icon(Icons.Default.Edit, contentDescription = null)
-                     }
+                     ForumIconButton("Tin nhắn mới", Icons.Default.Edit, onClick = onNew)
                  }
              }
          }
@@ -655,7 +654,7 @@ internal fun InboxPrimaryRow(
         }
           if (shortPane) item(key = "conversation-actions", contentType = "conversation-actions") { actions() }
            }
-           if (loading || busy || preparing && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+           RetainedProgress(loading || busy || (preparing && error == null), Modifier.align(Alignment.TopCenter))
           }
           val shownPage = page
           FeedPageBar(shownPage, shownPage, lastPage, loading || busy || preparing && error == null, gutter,

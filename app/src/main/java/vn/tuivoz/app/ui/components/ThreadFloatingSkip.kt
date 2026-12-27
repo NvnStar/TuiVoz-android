@@ -118,7 +118,7 @@ internal fun ThreadFloatingSkip(
     val motion = LocalForumMotion.current
     val targetOpacity = if (shown || header.keepControlsVisible) 1f else 0f
     val opacity = if (motion.enabled) animateFloatAsState(targetOpacity,
-        motion.effectSpec(if (targetOpacity == 0f) 100 else 140), label = "Post skip").value.coerceIn(0f, 1f) else targetOpacity
+        motion.progressSpec(targetOpacity != 0f), label = "Post skip").value.coerceIn(0f, 1f) else targetOpacity
     val glyph = Modifier.size(26.dp).graphicsLayer {
         val remaining = if (motion.standard) 1f - opacity else 0f
         translationY = 4.dp.toPx() * remaining

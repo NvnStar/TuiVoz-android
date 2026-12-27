@@ -637,8 +637,8 @@ enum class ForumMode { TREE, LATEST, FORUM }
           onSplitChanged(split)
       }
       var previewClosed by remember { mutableStateOf(false) }
-      val detailPreview = rememberBackPreview(listOf(repository, accountKey, sectionKey, selectedThreadId, selectionRevision, paneResetGeneration),
-          LocalEntryIsCurrent.current && expanded && selectedThreadId != null) { previewed ->
+      val detailPreview = rememberBackPreview(listOf(repository, accountKey, sectionKey, selectedThreadId, selectionRevision, paneResetGeneration, maxWidth),
+          entryActive && LocalEntryIsCurrent.current && expanded && selectedThreadId != null) { previewed ->
           previewClosed = previewed
           clearSelection()
       }
