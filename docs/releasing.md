@@ -24,7 +24,7 @@ For installation and download checks, see [APK verification](verification.md). T
 ### Local signing environment
 
 - **Tools:** Trusted Linux x86-64 machine, Bash, Git, Python 3.10+, JDK 17 and `ANDROID_HOME` with Build Tools 35.0.0.
-- **GitHub CLI:** Put the official Linux amd64 binary pinned in the [CI installer](../scripts/install-release-gh.sh) on `PATH`. Compare `sha256sum "$(command -v gh)"` with `GH_SHA256` in [release_github.py](../scripts/release_github.py). Distribution packages can have a different digest for the same version.
+- **GitHub CLI:** Put a trusted `gh` on `PATH`. A signed package from your Linux distribution works; use version 2.108.0 or newer for the attestation verification and dispatch support used here. GitHub Actions continues to use the exact binary pinned by the [CI installer](../scripts/install-release-gh.sh).
 - **Access:** Authenticate locally with repository read access and Actions write access for dispatch. The Git identity used to push tags needs separate permission to create protected tags.
 
 #### Private signing helper

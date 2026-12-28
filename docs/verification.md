@@ -59,7 +59,7 @@ Use a trusted checkout of the public repository at the intended tag. Review the 
 
 ### Download and audit the assets
 
-Use the [release tools and pinned GitHub CLI](releasing.md#local-signing-environment). Only GitHub read access is needed for this audit. Run from the repository root in Bash and keep the same shell for the following steps. Stop on any failure.
+Use the [release tools and a trusted GitHub CLI](releasing.md#local-signing-environment). Only GitHub read access is needed for this audit. Run from the repository root in Bash and keep the same shell for the following steps. Stop on any failure.
 
 ```bash
 set -euo pipefail

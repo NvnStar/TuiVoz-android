@@ -5,6 +5,7 @@ import io
 import json
 import os
 import struct
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -116,6 +117,28 @@ class ReleaseChecks(unittest.TestCase):
                 with self.assertRaises(ReleaseError):
                     github.download(REPO, {"id": 42, "sha256": digest}, ["unsigned.apk"], self.folder)
         self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_local_release_tools_accept_a_distro_github_cli(self):
+        executable = self.folder / "gh"
+        executable.write_bytes(b"distro CLI binary")
+        result = subprocess.CompletedProcess([], 0, stdout=b"verified")
+        with patch.dict(os.environ, {}, clear=True), patch.object(github.shutil, "which", return_value=str(executable)), \
+                patch.object(github.subprocess, "run", return_value=result) as run:
+            self.assertEqual(github.gh("attestation", "verify"), b"verified")
+        self.assertEqual(run.call_args.args[0], [str(executable), "attestation", "verify"])
+
+    def test_github_actions_still_requires_the_pinned_cli(self):
+        executable = self.folder / "gh"
+        executable.write_bytes(b"different CLI binary")
+        result = subprocess.CompletedProcess([], 0, stdout=b"verified")
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=True), \
+                patch.object(github.shutil, "which", return_value=str(executable)), \
+                patch.object(github.subprocess, "run", return_value=result) as run:
+            with self.assertRaisesRegex(ReleaseError, "pinned GitHub CLI"):
+                github.gh("api", "user")
+            run.assert_not_called()
+            with patch.object(github, "GH_SHA256", sha(executable.read_bytes())):
+                self.assertEqual(github.gh("api", "user"), b"verified")
 
     def test_tag_and_branch_must_still_point_at_the_approved_commit(self):
         main = {"protected": True, "commit": {"sha": COMMIT}}
