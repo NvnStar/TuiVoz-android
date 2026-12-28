@@ -260,6 +260,7 @@ class ComposerFlowTest {
         } finally { runBlocking { app.drafts.discard(id, "compose:reply", "123") } }
     }
 
+    @QueueEffects
     @Test fun lateShareKeepsLocalInputAndDoesNotAdoptAnotherEditorsRevision() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as TuiVozApplication
         val id = -145L
@@ -269,22 +270,25 @@ class ComposerFlowTest {
         try {
             compose.setContent { TuiVozTheme { DraftForm(app, Account(id, "test"), incoming.value, "reply", "123") } }
             compose.waitUntil(5000) { compose.onAllNodesWithText("Đã lưu").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(hasSetTextAction()).performTextReplacement("Nội dung đang gõ")
-            compose.waitUntil(5000) {
-                runBlocking { app.drafts.restore(id, "compose:reply", "123") }?.contains("Nội dung đang gõ") == true
-            }
+            val local = original.copy(message = "Nội dung đang gõ")
+            compose.onNode(hasSetTextAction()).performTextReplacement(local.message)
+            // Let the composer finish its autosave before the competing editor reads a revision.
+            compose.waitUntil(5000) { compose.onAllNodesWithText("Bản nháp đã lưu").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
             val other = original.copy(message = "Phiên khác")
             val encoded = Json.encodeToString(CompositionDraft.serializer(), other)
-            runBlocking {
+            val competingRevision = runBlocking {
                 val snapshot = app.drafts.restoreSnapshot(id, "compose:reply", "123")
+                assertEquals(local, Json.decodeFromString<CompositionDraft>(requireNotNull(snapshot.effective).text))
                 app.drafts.save(id, "compose:reply", "123", encoded, snapshot)
             }
             compose.runOnIdle { incoming.value = "Chia sẻ đến muộn" }
             compose.waitUntil(5000) { compose.onAllNodesWithText("Thêm vào bản nháp").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Nội dung đang gõ").assertExists()
+            compose.onNodeWithText(local.message).assertExists()
             compose.onNodeWithText("Thêm vào bản nháp").performScrollTo().performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("Tải lại bản nháp hiện tại").fetchSemanticsNodes().isNotEmpty() }
-            assertEquals(encoded, runBlocking { app.drafts.restore(id, "compose:reply", "123") })
+            compose.onNodeWithText(local.message, substring = true).assertExists()
+            assertEquals(competingRevision, runBlocking { app.drafts.restoreSnapshot(id, "compose:reply", "123") })
         } finally { runBlocking { app.drafts.discard(id, "compose:reply", "123") } }
     }
 
