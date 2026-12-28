@@ -26,8 +26,10 @@ def encode(value):
 
 def gh(*args, body=None):
     executable = shutil.which("gh")
-    require(executable and sha(Path(executable).read_bytes()) == GH_SHA256,
-            "Use the official GitHub CLI 2.108.0 Linux amd64 binary")
+    require(executable, "Install a trusted GitHub CLI (gh) and put it on PATH")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        require(sha(Path(executable).read_bytes()) == GH_SHA256,
+                "Use the pinned GitHub CLI from scripts/install-release-gh.sh in GitHub Actions")
     env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
     env.pop("GH_DEBUG", None)
     env.pop("GH_REPO", None)
