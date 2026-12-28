@@ -65,11 +65,14 @@ class ForumPagerAndShareTest {
         val original = runBlocking { app.preferences.backup.first() }
         try {
             runBlocking { app.preferences.update { it.copy(settings = it.settings.copy(infiniteScroll = mode)) } }
+            compose.waitForIdle()
             block()
         } finally {
+            compose.waitForIdle()
             runBlocking {
                 app.preferences.update { it.copy(settings = it.settings.copy(infiniteScroll = original.settings.infiniteScroll)) }
             }
+            compose.waitForIdle()
         }
     }
 
